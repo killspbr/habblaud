@@ -23,6 +23,20 @@ do meio (0.**3**.0).
 - **Só os agentes do OpenBot que têm boneco próprio ficam escondidos das fontes nativas.** Antes, `OpenBot\Agents\*` inteira era escondida e os agentes sem espelho sumiam do escritório. Agora o boneco do OpenBot também aparece "trabalhando": pega o status da sessão do Claude Code ou do Codex que o agente abriu na própria pasta, sem mostrar um segundo boneco.
 - **Agentes OpenBot mostram o caminho de resposta correto.** O Habblaud não oferece terminal nem anexos para agentes externos; os avisos orientam a resposta pelo OpenBot.
 
+## [1.0.6] - 2026-12-05
+
+### Adicionado
+
+- **Grok Build no escritório.** A CLI `grok` entra como o Claude Code e o Codex: cada sessão aberta vira um personagem
+  na sala do projeto, com o que está fazendo agora (pelo fim de `updates.jsonl`) e, quando o arquivo traz, os tokens e
+  o custo da sessão. A pasta é achada sozinha (`~/.grok`, `GROK_HOME` ou `~/.grok*`); `HABBLAUD_GROK=0` desliga e
+  `HABBLAUD_GROK_DIRS` aponta outras pastas. Nada é escrito na pasta do grok, e `config.toml` e arquivos de auth não são
+  abertos. A janela de agentes do editor, a CLI `cursor-agent` e os cloud agents ficam de fora: o chat do editor está no
+  mesmo banco das credenciais, o banco do `cursor-agent` é opaco, e os cloud agents rodam em outra máquina. No Docker a
+  pasta `~/.grok` não é montada. Os agentes do Grok Build não sobem ao Habblaud World (o protocolo só conhece Claude Code
+  e Codex).
+- **Política de segurança:** vulnerabilidades se relatam em privado pelo GitHub; veja o `SECURITY.md`.
+
 ## [1.0.5] - 2026-12-04
 
 ### Adicionado
@@ -1192,7 +1206,8 @@ Primeira versão publicada.
   Subagentes chegam, trabalham e entregam ao principal. Mostra as duas contas, com o uso de 5 horas e semanal de
   cada uma (tap de statusline), além de feed de atividade, avisos e modo demonstração. Roda no Node ou no Docker local.
 
-[Não lançado]: https://github.com/marmottajr/habblaud/compare/v1.0.5...HEAD
+[Não lançado]: https://github.com/marmottajr/habblaud/compare/v1.0.6...HEAD
+[1.0.6]: https://github.com/marmottajr/habblaud/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/marmottajr/habblaud/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/marmottajr/habblaud/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/marmottajr/habblaud/compare/v1.0.2...v1.0.3

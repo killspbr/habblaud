@@ -269,11 +269,12 @@ export function codexUsageNote(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'p
 }
 
 /**
- * Contas com cartão de uso. As do OpenCode e as de agentes externos (OpenBot) ficam de fora: o uso delas não vem do
- * Claude Code, e o cartão ofereceria o "Como ativar" do mod. O consumo do OpenBot tem cartão próprio (ui/openbot-usage.ts).
+ * Contas com cartão de uso. OpenCode, Grok Build e as de agentes externos (OpenBot) ficam de fora: o cartão é o das
+ * janelas de plano do Claude Code e do Codex (o Grok Build mostra tokens e custo no próprio agente; o consumo do OpenBot
+ * tem cartão próprio, em ui/openbot-usage.ts) e o do OpenBot ofereceria o "Como ativar" do mod.
  */
 export function usageCardAccounts<T extends Pick<AccountInfo, 'provider'>>(accounts: readonly T[]): T[] {
-  return accounts.filter((a) => a.provider !== 'opencode' && a.provider !== 'external');
+  return accounts.filter((a) => a.provider !== 'opencode' && a.provider !== 'grok' && a.provider !== 'external');
 }
 
 export class UsageCards {
