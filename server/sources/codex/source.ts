@@ -64,6 +64,7 @@ import { createLockProber, type LockProber } from './locks';
 import { scanBackward } from './reader';
 import { createCodexState, parseRolloutLine, type CodexLineResult, type RolloutMeta } from './rollout';
 import { createShellScan } from './shells';
+import { resolveExcludedCwds, type ExcludedSessionStatus } from '../exclude-cwd';
 import { CodexHooks } from './source-hooks';
 import { CodexPresence } from './source-presence';
 import { boundaryAfter, lastLineAt, scanPrefix } from './source-scan';
@@ -151,7 +152,12 @@ export class CodexSource implements AgentSource, CodexLive {
     this.prober = opts.lockProber ?? createLockProber({ platform: process.platform, inDocker: detectDocker(env) });
     this.tree = new CodexThreadTree(this.threads, opts);
     this.watchers = new CodexWatchers(this.useWatch, this.dirWatchers, () => this.schedule());
-    this.presence = new CodexPresence(this.threads, this.prober, this.watchers, this.tree);
+    const excludeCwds = resolveExcludedCwds(
+      opts.excludeCwds,
+      env.HABBLAUD_OPENBOT_EXCLUDE_CWDS,
+      env.HABBLAUD_CODEX_EXCLUDE_CWDS,
+    );
+    this.presence = new CodexPresence(this.threads, this.prober, this.watchers, this.tree, excludeCwds);
     this.shells = new CodexShells(this.shellTrees, this.threads, opts, this.now, this.tree);
     this.usage = new CodexUsage({ opts, threads: this.threads, now: this.now, accs: () => this.accs, detected: () => this.detected, register: () => this.register() });
     this.hooks = new CodexHooks({
@@ -195,6 +201,11 @@ export class CodexSource implements AgentSource, CodexLive {
   }
 
   /** Contas do Codex (ids finais, no AccountsService). */
+  /** Status dos threads vivos deixados fora do escritório pelo filtro de cwd (ExcludedStatusSource). */
+  excludedStatuses(): ExcludedSessionStatus[] {
+    return this.presence.excludedStatuses(this.now());
+  }
+
   accountEntries(): readonly AccountEntry[] {
     return this.entries;
   }

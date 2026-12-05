@@ -139,6 +139,23 @@ export interface ParallelSink {
   owns(account: string, threadId: string): boolean;
 }
 
+export interface OpenBotRequestInput {
+  key: string;
+  agentId: string;
+  tool: string;
+  title: string;
+  text: string;
+  input?: string;
+  inputKind?: PermissionRequestInfo['inputKind'];
+  reason?: string;
+  questions?: PermissionRequestInfo['questions'];
+}
+
+export interface OpenBotSink {
+  decide(key: string, decision: 'accept' | 'decline'): Promise<'ok' | 'gone' | 'unavailable'>;
+  answer(key: string, answers: PermissionAnswer[]): Promise<'ok' | 'gone' | 'unavailable'>;
+}
+
 /**
  * Resposta de uma espera do hook. `answer`: as respostas por posição (o hook as troca pelos textos originais
  * do AskUserQuestion que recebeu do Claude Code).
@@ -168,6 +185,8 @@ interface Pending {
   info: PermissionRequestInfo;
   /** Pedido do Codex (sem a busca da resposta no transcript). */
   codex?: boolean;
+  /** Pedido vindo do OpenBot Local scripts. */
+  openbot?: boolean;
   /** Pergunta (AskUserQuestion): o formato de `tool_input.questions`, por posição (undefined = entrada inválida). */
   askFormat?: Array<AskFormat | undefined>;
   agentId: string;
@@ -207,6 +226,7 @@ export class PermissionRegistry {
   private readonly resolvedKeepMs: number;
   private readonly maxPending: number;
   private sink: ParallelSink | undefined;
+  private openbotSink: OpenBotSink | undefined;
   /** ParallelRequestInput.key → id do pedido 'parallel' em aberto. */
   private byKey = new Map<string, string>();
   /** Desde quando não há nenhuma página que responda (null = há). */
@@ -234,6 +254,70 @@ export class PermissionRegistry {
   /** Canal paralelo do Codex (CodexAppServerService); undefined = desligado. */
   setParallelSink(sink: ParallelSink | undefined): void {
     this.sink = sink;
+  }
+
+  /** Liga a integração OpenBot Local scripts ao registro de permissões/perguntas. */
+  setOpenBotSink(sink: OpenBotSink | undefined): void {
+    this.openbotSink = sink;
+  }
+
+  /** Registra aprovação ou pergunta pendente do OpenBot Local scripts. */
+  registerOpenBot(req: OpenBotRequestInput): { id: string } | { skip: 'unknown-session' | 'too-many' } {
+    const known = this.byKey.get(req.key);
+    if (known !== undefined) return { id: known };
+    const target = this.opts.office.get(req.agentId);
+    if (!present(target)) return { skip: 'unknown-session' };
+    if (this.pending.size >= this.maxPending) return { skip: 'too-many' };
+
+    const now = this.now();
+    const id = `p-${now.toString(36)}-${++this.seq}-${randomBytes(9).toString('base64url')}`;
+    const isAsk = !!req.questions?.length;
+    const info: PermissionRequestInfo = {
+      id,
+      provider: 'external',
+      origin: 'openbot',
+      mode: 'parallel',
+      confirmBeforeAccept: !isAsk,
+      ...(isAsk ? { questions: req.questions } : { decisions: ['accept', 'decline'] }),
+      tool: req.tool,
+      title: truncate(maskSecrets(req.title), 160),
+      text: truncate(maskSecrets(req.text), 120),
+      icon: isAsk ? '❓' : '🔐',
+      ...(req.input ? { input: truncate(maskSecrets(req.input), 4000) } : {}),
+      ...(req.inputKind ? { inputKind: req.inputKind } : {}),
+      createdAt: now,
+      expiresAt: NO_EXPIRY,
+    };
+    this.pending.set(id, {
+      info,
+      openbot: true,
+      agentId: target.id,
+      sessionId: target.sessionId,
+      signature: '',
+      lastScanAt: 0,
+      waiters: new Set(),
+      idleSince: now,
+      parallel: { key: req.key },
+    });
+    this.byKey.set(req.key, id);
+
+    const reason = req.reason?.trim() ? truncate(maskSecrets(req.reason.trim()), REASON_MAX) : '';
+    this.opts.office.addActivity(
+      target.id,
+      {
+        id: `${target.id}#perm:${id}`,
+        at: now,
+        kind: 'wait',
+        icon: isAsk ? '❓' : '🔐',
+        text: truncate(isAsk ? tr('Pergunta (OpenBot): {0}', [info.text]) : tr('Aprovação (OpenBot): {0}', [info.text]), 46),
+        detail: reason ? `${info.title} — ${reason}` : info.title,
+        tool: 'OpenBot',
+      },
+      false,
+    );
+    this.opts.office.noticePermission(target.id, info.text, isAsk ? 'question' : 'permission');
+    this.opts.office.markDirty();
+    return { id };
   }
 
   /** Para o relógio e libera quem estiver esperando (o hook sai sem decidir). */
@@ -548,6 +632,70 @@ export class PermissionRegistry {
    * perdido a corrida); 'gone' = já respondido ou cancelado lá (o cartão fecha); 'unavailable' ou erro = não saiu.
    */
   private decideParallel(p: Pending, par: ParallelState, d: PermissionDecision): DecideResult | Promise<DecideResult> {
+    if (p.openbot) {
+      if (d.behavior === 'terminal') {
+        this.release(p, 'terminal');
+        return 'ok';
+      }
+      const sink = this.openbotSink;
+      if (!sink) return 'unavailable';
+      if (p.info.questions?.length) {
+        if (d.behavior !== 'answer') return 'invalid-answer';
+        const answers = checkAnswers(p.info.questions, d.answers);
+        if (!answers) return 'invalid-answer';
+        if (par.sent) return 'conflict';
+        par.sent = 'accept';
+        return sink
+          .answer(par.key, answers)
+          .catch(() => 'unavailable' as const)
+          .then((r): DecideResult => {
+            if (r === 'unavailable') {
+              delete par.sent;
+              return 'unavailable';
+            }
+            if (r === 'gone') {
+              if (!p.outcome) this.release(p, 'answered');
+              return 'not-found';
+            }
+            par.sentAt = this.now();
+            this.opts.office.addActivity(
+              p.agentId,
+              { id: `${p.agentId}#perm-answer:${p.info.id}`, at: par.sentAt, kind: 'other', icon: '💬', text: tr('Respondido no Habblaud (OpenBot)'), detail: answerSummary(p.info.questions!, answers), tool: 'OpenBot' },
+              false,
+            );
+            this.opts.office.markDirty();
+            return 'ok';
+          });
+      }
+      if (d.behavior !== 'allow' && d.behavior !== 'deny') return 'invalid-answer';
+      if (d.forSession) return 'unsupported';
+      const choice: 'accept' | 'decline' = d.behavior === 'allow' ? 'accept' : 'decline';
+      if (par.sent) return 'conflict';
+      par.sent = choice;
+      return sink
+        .decide(par.key, choice)
+        .catch(() => 'unavailable' as const)
+        .then((r): DecideResult => {
+          if (r === 'unavailable') {
+            delete par.sent;
+            return 'unavailable';
+          }
+          if (r === 'gone') {
+            if (!p.outcome) this.release(p, 'answered');
+            return 'not-found';
+          }
+          const now = this.now();
+          par.sentAt = now;
+          const ok = choice === 'accept';
+          this.opts.office.addActivity(
+            p.agentId,
+            { id: `${p.agentId}#perm-${ok ? 'ok' : 'no'}:${p.info.id}`, at: now, kind: ok ? 'other' : 'wait', icon: ok ? '✅' : '🚫', text: ok ? tr('Aprovado no Habblaud (OpenBot)') : tr('Recusado no Habblaud (OpenBot)'), detail: p.info.title, tool: 'OpenBot' },
+            false,
+          );
+          this.opts.office.markDirty();
+          return 'ok';
+        });
+    }
     const choice = parallelChoice(p.info, d);
     if (choice === 'terminal') {
       this.release(p, 'terminal');

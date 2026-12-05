@@ -303,6 +303,8 @@ export class PermissionCard {
   private late = false;
   private status: HTMLElement;
   private remote: HTMLElement;
+  private confirmOpenBotId = '';
+  private needsOpenBotConfirm = false;
   /** Perguntas do AskUserQuestion, montadas uma vez por pedido (a seleção sobrevive aos snapshots). */
   private askForm: HTMLFormElement;
   private askId = '';
@@ -335,7 +337,7 @@ export class PermissionCard {
     this.queue = h('p', { class: 'ui-perm__queue', hidden: true });
     this.remote = h('p', { class: 'ui-perm__note', hidden: true, text: tr('Para responder por aqui, abra o Habblaud por http://localhost (ou 127.0.0.1). Por enquanto, responda no terminal.') });
 
-    this.approveBtn = h('button', { class: 'ui-btn ui-perm__btn ui-perm__btn--allow', type: 'button', on: { click: () => this.send({ behavior: 'allow' }) } }, tr('✓ Aprovar'));
+    this.approveBtn = h('button', { class: 'ui-btn ui-perm__btn ui-perm__btn--allow', type: 'button', on: { click: () => this.handleApproveClick() } }, tr('✓ Aprovar'));
     this.sessionBtn = h(
       'button',
       {
@@ -446,15 +448,18 @@ export class PermissionCard {
     const opts = (this.opts = permissionOptions(p, agent));
     const par = (this.par = parallelOptions(p));
     const codex = p.provider === 'codex';
+    const openbot = p.origin === 'openbot';
     this.el.classList.toggle('is-codex', codex);
     const ask = isQuestionRequest(p);
+    this.needsOpenBotConfirm = !ask && !!p.confirmBeforeAccept;
     const kind = ask ? 'ask' : 'perm';
     if (this.el.dataset.kind !== kind) {
       this.el.dataset.kind = kind;
       this.icon.innerHTML = ask ? ICONS.help : ICONS.lock;
       setAttr(this.el, 'aria-label', ask ? tr('Pergunta do agente') : tr('Pedido de permissão'));
     }
-    setText(this.title, ask ? (p.questions!.length > 1 ? tr('Perguntas para você') : tr('Pergunta para você')) : tr('Pede permissão'));
+    const baseTitle = ask ? (p.questions!.length > 1 ? tr('Perguntas para você') : tr('Pergunta para você')) : tr('Pede permissão');
+    setText(this.title, openbot ? `[OpenBot] ${baseTitle}` : baseTitle);
     const by = p.subagent ? tr(' · subagente {0}', [p.subagent]) : '';
     const tech = `${p.icon} ${p.text}${by}`;
     setText(this.what, ask ? tr('Aqui ou no terminal: vale a primeira resposta{0}', [by]) : tech);
@@ -517,7 +522,12 @@ export class PermissionCard {
 
     // Aviso: subagente em segundo plano (Claude Code), o terminal do Codex, que só pede depois do escritório, ou o canal
     // paralelo (vale quem responder primeiro).
-    const note = par ? par.note : opts.note;
+    const openbotNote = openbot
+      ? ask
+        ? tr('Origem: OpenBot (Local scripts).')
+        : tr('Origem: OpenBot (Local scripts) — requer confirmação explícita antes de aprovar. Segredos e browser takeovers devem ser concluídos no OpenBot.')
+      : '';
+    const note = openbotNote || (par ? par.note : opts.note);
     setHidden(this.note, !note);
     setText(this.note, note);
     setHidden(this.queue, !p.queued);
@@ -534,6 +544,7 @@ export class PermissionCard {
     for (const b of [this.approveBtn, this.sessionBtn, this.denyBtn, this.terminalBtn]) b.disabled = busy;
     for (const el of this.askForm.querySelectorAll('input')) el.disabled = busy;
     if (ask) this.syncAnswer();
+    setText(this.approveBtn, this.needsOpenBotConfirm && this.confirmOpenBotId === p.id ? tr('✓ Confirmar aprovação no OpenBot') : tr('✓ Aprovar'));
     setText(this.denyBtn, par ? tr('✕ Recusar') : tr('✕ Recusar…'));
     setTitle(this.approveBtn, par ? tr('Aprovar só este pedido') : '');
     setTitle(
@@ -583,6 +594,9 @@ export class PermissionCard {
     this.id = id;
     this.agentId = agentId;
     this.phase = 'idle';
+    this.confirmOpenBotId = '';
+    this.needsOpenBotConfirm = false;
+    setText(this.approveBtn, tr('✓ Aprovar'));
     this.detail = null;
     this.reason.value = '';
     this.interrupt.checked = false;
@@ -621,6 +635,16 @@ export class PermissionCard {
     this.ctx.invalidate();
     if (open) requestAnimationFrame(() => this.reason.focus());
     else this.denyBtn.focus();
+  }
+
+  private handleApproveClick(): void {
+    if (this.needsOpenBotConfirm && this.confirmOpenBotId !== this.id) {
+      this.confirmOpenBotId = this.id;
+      setText(this.approveBtn, tr('✓ Confirmar aprovação no OpenBot'));
+      setText(this.status, tr('Clique novamente para confirmar a aprovação no OpenBot.'));
+      return;
+    }
+    void this.send({ behavior: 'allow' });
   }
 
   private async send(d: PermissionDecision): Promise<void> {

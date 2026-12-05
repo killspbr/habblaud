@@ -10,6 +10,11 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Só os agentes do OpenBot que têm boneco próprio ficam escondidos das fontes nativas.** Antes, `OpenBot\Agents\*` inteira era escondida e os agentes sem espelho sumiam do escritório. Agora o boneco do OpenBot também aparece "trabalhando": pega o status da sessão do Claude Code ou do Codex que o agente abriu na própria pasta, sem mostrar um segundo boneco.
+- **Agentes OpenBot mostram o caminho de resposta correto.** O Habblaud não oferece terminal nem anexos para agentes externos; os avisos orientam a resposta pelo OpenBot.
+
 ## [1.0.5] - 2026-12-04
 
 ### Adicionado

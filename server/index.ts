@@ -46,6 +46,8 @@ import { CodexHistory } from './sources/codex/history';
 import { CodexSource } from './sources/codex/source';
 import { OpenCodeSource } from './sources/opencode/source';
 import { ExternalSource } from './sources/external/source';
+import { OpenBotLocalBridge } from './openbot/bridge';
+import { OpenBotLocalScriptsClient, openbotMirroredAgentDirs, readAutomationCreds } from './openbot/local-scripts';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -148,13 +150,26 @@ const office = new Office({
 // Fontes de agentes, uma por ferramenta (sources/source.ts): a do Claude Code e, depois dela, a do Codex (quando há
 // pastas do Codex; HABBLAUD_CODEX=0 desliga), com o histórico dela no HistorySet abaixo e as contas registradas por
 // ela mesma (accounts.setProviderAccounts). `codex` também recebe os eventos dos hooks do Codex (CodexLive).
-const claude = new ClaudeWatcher({ accounts, office, inDocker: config.inDocker });
+// Deduplicação com o OpenBot: cada agente espelhado (Local scripts) já é um boneco "OpenBot"; a sessão nativa do
+// Claude Code/Codex que ele abre na própria pasta (OpenBot\Agents\<id>) é escondida. Só os espelhados: os demais agentes
+// do OpenBot seguem visíveis pelas fontes nativas. HABBLAUD_OPENBOT_EXCLUDE_CWDS (ou a do Codex/Claude) manda no lugar.
+function openbotMirrorExcludes(): string[] | undefined {
+  if (!config.external || config.inDocker) return undefined;
+  if (process.env.HABBLAUD_OPENBOT_EXCLUDE_CWDS !== undefined) return undefined;
+  try {
+    return readAutomationCreds() ? openbotMirroredAgentDirs() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const mirroredExcludes = openbotMirrorExcludes();
+const claude = new ClaudeWatcher({ accounts, office, inDocker: config.inDocker, env: process.env, excludeCwds: mirroredExcludes });
 const agents = new SourceSet([claude]);
 const codexDirs = config.codex ? discoverCodexDirs(process.env, config.home) : [];
 // O turno de cada thread vai ao canal paralelo (criado mais abaixo, só com ele ligado), que solta a thread de um TUI
 // fechado: lido na hora de cada aviso, pela ligação tardia.
 const codex = codexDirs.length
-  ? new CodexSource({ accounts, office, dirs: codexDirs, env: process.env, home: config.home, onTurn: (a, t, open) => late.codexAppServer?.setTurnOpen(a, t, open) })
+  ? new CodexSource({ accounts, office, dirs: codexDirs, env: process.env, home: config.home, excludeCwds: mirroredExcludes, onTurn: (a, t, open) => late.codexAppServer?.setTurnOpen(a, t, open) })
   : undefined;
 if (codex) agents.add(codex);
 // Fonte do OpenCode (sources/opencode/): desligada por padrão; liga com HABBLAUD_OPENCODE_URL (ver config.ts).
@@ -353,6 +368,17 @@ const dictation = config.messages
 // Anexos das mensagens (imagens e arquivos colados ou arrastados na caixa): gravados no computador da sessão, em
 // ~/.habblaud/attachments/, e a mensagem leva os caminhos. No Node o servidor grava; no Docker, o auxiliar do host.
 const messageFiles = config.messages && (!config.inDocker || deliveryFiles) ? new AttachmentStore() : undefined;
+const openbotRuntime =
+  external && !config.inDocker
+    ? new OpenBotLocalBridge({
+        client: new OpenBotLocalScriptsClient(),
+        external,
+        office,
+        permissions,
+        // Só há sessão nativa escondida (e portanto status a emprestar) quando a exclusão por pastas espelhadas está ativa.
+        nativeStatuses: mirroredExcludes ? () => [...claude.excludedStatuses(), ...(codex?.excludedStatuses() ?? [])] : undefined,
+      })
+    : undefined;
 const messages = config.messages
   ? new MessageRegistry({
       office,
@@ -374,9 +400,11 @@ const messages = config.messages
         run: codexBin ? createCodexQueueRunner(codexBin) : undefined,
         homeOf: (account) => accounts.entriesOf('codex').find((e) => e.id === account)?.detected.configDir,
       },
+      openbot: openbotRuntime,
     })
   : undefined;
 late.messages = messages;
+openbotRuntime?.start();
 
 // Terminal interativo (abrir/assumir sessões e encerrar agentes): opt-in com HABBLAUD_PTY=1, só com bind local, fora
 // do Docker, com node-pty e o executável do claude no PATH.
@@ -692,6 +720,7 @@ function shutdown(signal: string): void {
   timeline?.stop();
   codexAppServer?.stop();
   permissions?.stop();
+  openbotRuntime?.stop();
   messages?.stop();
   ptys?.stopAll();
   updates.stop();

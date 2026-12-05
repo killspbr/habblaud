@@ -218,7 +218,7 @@ export class MessageComposer {
     this.mode = mode;
     const ready = mode.kind === 'ready';
     const term = this.variant === 'terminal';
-    this.provider = agent?.provider === 'codex' ? 'codex' : 'claude';
+    this.provider = agent?.provider === 'external' ? 'external' : agent?.provider === 'codex' ? 'codex' : 'claude';
 
     // Troca de agente (ou a caixa passou a valer/deixou de valer): o conteúdo vem do rascunho guardado.
     const shown = `${key}|${ready}`;
@@ -252,7 +252,7 @@ export class MessageComposer {
     setHidden(this.row, !term && !ready);
     if (this.tip) {
       setHidden(this.tip, !ready);
-      setText(this.tip, `${composerTip(this.provider)} ${ATTACH_TIP}`);
+      setText(this.tip, this.provider === 'external' ? composerTip(this.provider) : `${composerTip(this.provider)} ${ATTACH_TIP}`);
     }
     setHidden(this.hint, term || mode.kind !== 'hint');
     setText(this.hint, mode.kind === 'hint' ? mode.text : '');
@@ -489,6 +489,10 @@ export class MessageComposer {
 
   /** Arquivos colados ou arrastados viram anexos do agente da caixa (os que cabem; o motivo dos outros aparece embaixo). */
   private addFiles(files: File[]): void {
+    if (this.provider === 'external') {
+      this.ctx.announce(tr('Anexos não são suportados para agentes do OpenBot.'));
+      return;
+    }
     const key = this.agentId;
     const list = this.attachments.get(key) ?? [];
     const { accepted, problem } = acceptFiles(files, list.length);

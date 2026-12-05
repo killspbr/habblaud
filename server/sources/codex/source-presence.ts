@@ -2,6 +2,13 @@
 // ou evento de hook) e se o thread deve estar no escritório agora. As travas são só sondadas (locks.ts), nunca
 // adquiridas; os prazos de graça e de crash ficam aqui com a regra que os usa.
 import { sep } from 'node:path';
+import {
+  ExcludedSessionLog,
+  isCwdUnderPrefixes,
+  normalizeDirForMatch,
+  parseExcludedCwds,
+  type ExcludedSessionStatus,
+} from '../exclude-cwd';
 import { readLocks, LOCKS_DIR, type LockInfo } from './files';
 import type { LockProber } from './locks';
 import type { CodexThreadTree } from './source-tree';
@@ -22,13 +29,26 @@ export const HOOK_PRESENCE_MS = 60_000;
 /** SessionEnd com o lock ainda presente: fecha mesmo assim depois disto. */
 export const SESSION_END_GRACE_MS = 5_000;
 
+export { isCwdUnderPrefixes, parseExcludedCwds };
+
 export class CodexPresence {
+  private readonly excludedCwds: readonly string[];
+  private readonly excludedLog = new ExcludedSessionLog();
+
+  /** Status dos threads vivos deixados fora do escritório pelo filtro de cwd (vazio sem filtro). */
+  excludedStatuses(now: number): ExcludedSessionStatus[] {
+    return this.excludedLog.list(now);
+  }
+
   constructor(
     private readonly threads: Map<string, ThreadTracker>,
     private readonly prober: LockProber,
     private readonly watchers: CodexWatchers,
     private readonly tree: CodexThreadTree,
-  ) {}
+    excludeCwds: readonly string[] = [],
+  ) {
+    this.excludedCwds = excludeCwds.map(normalizeDirForMatch).filter(Boolean);
+  }
 
   /**
    * Threads presentes de uma conta e por quê: 'lock' (lock com idade suficiente que a sondagem não deu como órfão),
@@ -94,7 +114,15 @@ export class CodexPresence {
     if (!hookRecent && via === 'recent' && (t.lastWriteAt === undefined || now - t.lastWriteAt > FALLBACK_RECENT_MS)) return false;
     // Sem o projeto (sessão aberta ainda sem prompt, só com o lock) não há sala para o principal: espera o rollout ou um
     // hook dizer o cwd. Isso também segura um lock de subagente até o rollout dele dizer de quem ele é.
-    if (t.kind === 'main' && !this.tree.cwdOf(t)) return false;
+    if (t.kind === 'main') {
+      const cwd = this.tree.cwdOf(t);
+      if (!cwd) return false;
+      if (this.excludedCwds.length > 0 && isCwdUnderPrefixes(cwd, this.excludedCwds)) {
+        // Passou por todos os testes de "está viva": só o cwd a deixa de fora. Guarda o status para o espelho do OpenBot.
+        this.excludedLog.note({ provider: 'codex', key: t.key, cwd, status: t.status, waitingFor: t.waitingFor, at: now });
+        return false;
+      }
+    }
     if (t.kind === 'sub') {
       const parent = this.tree.parentKey(t);
       if (!parent || !this.tree.activeInOffice(parent)) return false;

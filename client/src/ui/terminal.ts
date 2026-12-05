@@ -404,6 +404,9 @@ export function terminalFooter(agent: AgentInfo | undefined, agents: readonly Ag
     case 'waiting': {
       const text = agent.waitingFor ? tr('Esperando você: {0}', [agent.waitingFor]) : tr('Esperando você');
       if (agent.permission) return { kind: 'waiting', text, since: agent.statusSince };
+      if (agent.provider === 'external') {
+        return { kind: 'waiting', text: tr('Responda no OpenBot para continuar'), since: agent.statusSince };
+      }
       // Sem o pedido no Habblaud (o hook já devolveu à sessão, a sessão abriu sem o plugin ou não havia página aberta
       // quando ele chegou): os botões não vêm, então diz onde responder.
       const hint =

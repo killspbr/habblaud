@@ -24,6 +24,7 @@ import type { Activity, AgentInfo, InboxMessage, OutboxMessage, SessionCommand }
 import { errMsg, log } from '../log';
 import { ATTACHMENTS_PER_MESSAGE, messageWithAttachments, type Attachment, type AttachmentStore } from '../spawn/attachments';
 import type { CodexQueueResult, CodexQueueRunner } from './codex';
+import type { OpenBotMessageSink } from '../openbot/bridge';
 import { tr } from '../../shared/i18n';
 
 /** Sessão que perguntou pela caixa de entrada há até este tempo: recebe mensagens (canMessage). */
@@ -97,6 +98,8 @@ export interface MessageRegistryOptions {
   demoDeliver?: (agentId: string, text: string) => boolean;
   /** Mensagens aos agentes do Codex; ausente = eles não recebem. */
   codex?: CodexDeliveryOptions;
+  /** Mensagens aos agentes do OpenBot via Local scripts; ausente = não recebem. */
+  openbot?: OpenBotMessageSink;
   /** Anexos das mensagens (imagens e arquivos colados ou arrastados na caixa); ausente = mensagens sem anexos. */
   attachments?: AttachmentDeliveryOptions;
   now?: () => number;
@@ -169,7 +172,7 @@ const isFinal = (e: Entry) => e.msg.status === 'delivered' || e.msg.status === '
  * no Codex, há entregador).
  */
 function unavailableReason(a: AgentInfo, reachable: boolean): string | undefined {
-  if (a.provider === 'external') return tr('agentes externos não recebem mensagens pelo escritório');
+  if (a.provider === 'external') return reachable ? undefined : tr('agentes externos não recebem mensagens pelo escritório');
   if (a.kind !== 'main') return tr('subagentes não recebem mensagens: mande para o agente principal');
   if (!present(a)) return tr('o agente já saiu do escritório');
   if (!reachable) return a.provider === 'codex' ? ERR_CODEX_UNAVAILABLE : tr('a sessão não está com o plugin habblaud-mensagens conectado (npm run mod:install)');
@@ -286,11 +289,13 @@ export class MessageRegistry {
     const out = new Set<string>();
     for (const id of this.seen.keys()) if (this.canMessage(id)) out.add(id);
     if (this.codexAvailable()) for (const a of this.opts.office.list()) if (a.provider === 'codex' && a.kind === 'main' && present(a)) out.add(a.id);
+    if (this.opts.openbot) for (const a of this.opts.office.list()) if (a.provider === 'external' && this.canMessage(a.id)) out.add(a.id);
     return out;
   }
 
   canMessage(agentId: string): boolean {
     const a = this.opts.office.get(agentId);
+    if (a?.provider === 'external') return !!this.opts.openbot?.canMessage(agentId) && present(a) && a.kind === 'main';
     if (a?.provider === 'codex') return this.codexAvailable() && present(a) && a.kind === 'main';
     const at = this.seen.get(agentId);
     if (at === undefined || this.now() - at >= this.presenceMs) return false;
@@ -318,8 +323,11 @@ export class MessageRegistry {
     if (reason) return { error: 'unavailable', reason };
     // Comando de painel do Claude Code: abriria um menu no terminal da sessão, longe de quem mandou (o texto fica na
     // caixa). No Codex não há comandos de barra por aqui: o texto vai como mensagem comum.
-    const panel = agent.provider === 'codex' ? undefined : panelCommandReason(text, this.commandSource(agentId, text));
+    const panel = agent.provider === 'codex' || agent.provider === 'external' ? undefined : panelCommandReason(text, this.commandSource(agentId, text));
     if (panel) return { error: 'unavailable', reason: panel };
+    if (agent.provider === 'external' && attachments.length) {
+      return { error: 'unavailable', reason: tr('OpenBot Local scripts não suporta anexos') };
+    }
     let open = 0;
     for (const e of this.messages.values()) if (e.msg.agentId === agentId && !isFinal(e)) open++;
     if (open >= MAX_OPEN) return { error: 'too-many' };
@@ -340,7 +348,29 @@ export class MessageRegistry {
     else if (real?.provider === 'codex') entry.codex = true;
     this.messages.set(id, entry);
     const out = { ...entry.msg };
-    if (files.length) this.attach(entry, files);
+    if (real?.provider === 'external' && this.opts.openbot) {
+      this.setStatus(entry, 'sent', now);
+      void this.opts.openbot
+        .send(agentId, text, id)
+        .then((res) => {
+          if (isFinal(entry)) return;
+          const t = this.now();
+          if (res.ok) {
+            this.setStatus(entry, 'delivered', t);
+            this.opts.office.addActivity(agentId, { id: `${agentId}#msg:${id}`, at: t, kind: 'prompt', icon: '💬', text: tr('Mensagem pelo Habblaud (OpenBot)'), detail: entry.activity.detail }, false);
+            this.opts.office.markDirty();
+          } else {
+            entry.msg.error = res.error;
+            this.setStatus(entry, 'failed', t);
+          }
+        })
+        .catch(() => {
+          if (!isFinal(entry)) {
+            entry.msg.error = tr('falha ao enviar ao OpenBot');
+            this.setStatus(entry, 'failed', this.now());
+          }
+        });
+    } else if (files.length) this.attach(entry, files);
     else if (entry.codex) this.pumpCodex();
     return { message: out };
   }

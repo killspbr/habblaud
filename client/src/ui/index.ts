@@ -220,6 +220,10 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
     },
     newSession: (cwd, account) => pty.newSession(cwd, account),
     open(id, opener) {
+      if (ctx.agent(id)?.provider === 'external') {
+        ctx.announce(tr('Agentes OpenBot não têm terminal no Habblaud. Use o OpenBot para responder.'));
+        return;
+      }
       const readOnly = !!store.snapshot?.meta.terminal && !store.replaying;
       if (pty.ptyOf(id) || (pty.enabled && !readOnly && ctx.agent(id)?.kind === 'main')) pty.openAgent(id);
       else {
@@ -526,6 +530,11 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
    */
   function toggleTerminal(): void {
     const id = selection?.type === 'agent' ? selection.id : null;
+    if (id !== null && ctx.agent(id)?.provider === 'external') {
+      if (router.openAgentId === id) router.toggle(id);
+      else ctx.announce(tr('Agentes OpenBot não têm terminal no Habblaud. Use o OpenBot para responder.'));
+      return;
+    }
     if (id !== null && pty.enabled && ctx.agent(id)?.kind === 'main') return router.toggle(id);
     if (id === null && pty.isOpen) return pty.close();
     if (terminal.isOpen && (id === null || terminal.agentId === id)) terminal.close();

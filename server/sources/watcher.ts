@@ -47,6 +47,7 @@ import {
 } from './transcript';
 import { tr } from '../../shared/i18n';
 import { windowsPathToWsl } from '../wsl';
+import { ExcludedSessionLog, isCwdUnderPrefixes, resolveExcludedCwds, type ExcludedSessionStatus } from './exclude-cwd';
 
 export interface WatcherOptions {
   accounts: AccountsService;
@@ -63,6 +64,12 @@ export interface WatcherOptions {
   platform?: NodeJS.Platform;
   /** Desliga o fs.watch (testes). */
   watch?: boolean;
+  /**
+   * Pastas (cwd) cujas sessões do Claude Code devem ser excluídas do escritório (desligado por padrão).
+   * Também configurável via env `HABBLAUD_OPENBOT_EXCLUDE_CWDS` e `HABBLAUD_CLAUDE_EXCLUDE_CWDS` (separado por `;`).
+   */
+  excludeCwds?: readonly string[];
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -194,6 +201,8 @@ export class ClaudeWatcher implements AgentSource {
   private readonly now: () => number;
   private readonly tailBytes: number;
   private readonly useWatch: boolean;
+  private readonly excludedCwds: readonly string[];
+  private readonly excludedLog = new ExcludedSessionLog();
   private stopped = false;
   /** Menor versão do Claude Code vista gravando "shell" no registro (começa na conhecida). */
   private shellStatusVersion = SHELL_STATUS_VERSION;
@@ -202,6 +211,12 @@ export class ClaudeWatcher implements AgentSource {
     this.now = opts.now ?? Date.now;
     this.tailBytes = opts.tailBytes ?? 1024 * 1024;
     this.useWatch = opts.watch ?? true;
+    const env = opts.env ?? process.env;
+    this.excludedCwds = resolveExcludedCwds(
+      opts.excludeCwds,
+      env.HABBLAUD_OPENBOT_EXCLUDE_CWDS,
+      env.HABBLAUD_CLAUDE_EXCLUDE_CWDS,
+    );
   }
 
   /** Boot + polling periódico. */
@@ -279,6 +294,11 @@ export class ClaudeWatcher implements AgentSource {
     this.kick.unref?.();
   }
 
+  /** Status das sessões vivas deixadas fora do escritório pelo filtro de cwd (ExcludedStatusSource). */
+  excludedStatuses(): ExcludedSessionStatus[] {
+    return this.excludedLog.list(this.now());
+  }
+
   poll(boot = false): void {
     this.lastPollAt = this.now();
     const seen = new Set<string>();
@@ -290,10 +310,27 @@ export class ClaudeWatcher implements AgentSource {
         this.watchDir(join(acc.dir, 'sessions'));
       }
       const res = reader.poll();
-      const info: SourceInfo = { label: acc.id, path: acc.detected.configDir, sessions: res.entries.length, ok: res.ok };
-      if (res.error) info.error = res.error;
-      this.sourceInfo.set(acc.dir, info);
+      const platform = this.opts.platform ?? process.platform;
+      let visibleSessions = 0;
       for (const entry of res.entries) {
+        const cwd = officeCwd(entry, platform);
+        if (
+          this.excludedCwds.length > 0 &&
+          (isCwdUnderPrefixes(cwd, this.excludedCwds) || (cwd !== entry.cwd && isCwdUnderPrefixes(entry.cwd, this.excludedCwds)))
+        ) {
+          // Fica fora do escritório, mas o status do registro vai para o espelho do OpenBot.
+          const st = registryStatus(entry);
+          this.excludedLog.note({
+            provider: 'claude',
+            key: `${acc.id}:${entry.pid}`,
+            cwd,
+            status: st.status ?? 'idle',
+            waitingFor: st.waitingFor,
+            at: this.now(),
+          });
+          continue;
+        }
+        visibleSessions++;
         const key = `${acc.id}:${entry.pid}`;
         seen.add(key);
         try {
@@ -302,6 +339,9 @@ export class ClaudeWatcher implements AgentSource {
           log.warnOnce(`session:${key}:${errMsg(err)}`, tr('Sessão {0}: {1}', [key, errMsg(err)]));
         }
       }
+      const info: SourceInfo = { label: acc.id, path: acc.detected.configDir, sessions: visibleSessions, ok: res.ok };
+      if (res.error) info.error = res.error;
+      this.sourceInfo.set(acc.dir, info);
     }
     const now = this.now();
     for (const [key, t] of [...this.sessions]) {

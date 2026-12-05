@@ -735,6 +735,10 @@ export interface PermissionRequestInfo {
   mode?: 'blocking' | 'parallel';
   /** Decisões que o canal oferece (só 'parallel'). */
   decisions?: CodexDecision[];
+  /** Origem do pedido quando vem de integração externa autenticada (ex.: OpenBot Local scripts). */
+  origin?: 'openbot';
+  /** Exige confirmação explícita adicional na UI antes de enviar aprovação. */
+  confirmBeforeAccept?: boolean;
 }
 
 /** Decisão de um pedido de aprovação do app-server do Codex (pedidos 'parallel'). */

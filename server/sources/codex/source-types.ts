@@ -31,6 +31,11 @@ export interface CodexSourceOptions {
   /** Sondagem das travas (testes); padrão `createLockProber({ platform: process.platform, inDocker: detectDocker(env) })`. */
   lockProber?: LockProber;
   /**
+   * Pastas (cwd) cujos threads Codex devem ser excluídos do escritório (desligado por padrão).
+   * Também configurável via env `HABBLAUD_OPENBOT_EXCLUDE_CWDS` e `HABBLAUD_CODEX_EXCLUDE_CWDS` (separado por `;`).
+   */
+  excludeCwds?: readonly string[];
+  /**
    * O turno de uma thread (principal, subagente ou interna) abriu ou fechou, para o canal paralelo soltar a thread de um
    * TUI fechado. `account` = o id da conta (o prefixo do id do agente, `<conta>:<threadId>`); `threadId` como o Codex o
    * grava (o `id` do session_meta). Ao abrir o rollout (e no thread ainda sem rollout) sai o estado do turno uma vez;
