@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { OPENBOT_TURN_MAX_AGE_MS, OpenBotDbStatus, openbotDbPath } from './db-status';
+import { OPENBOT_TURN_MAX_AGE_MS, OPENBOT_USAGE_EVERY_MS, OpenBotDbStatus, openbotDbPath, summarizeUsage } from './db-status';
 
 const NOW = Date.parse('2026-12-05T15:00:00.000Z');
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
@@ -132,5 +132,91 @@ describe('openbotDbPath', () => {
     expect(openbotDbPath({ HABBLAUD_OPENBOT_DB: '0', APPDATA: 'C:\\a' })).toBeUndefined();
     expect(openbotDbPath({ HABBLAUD_OPENBOT_DB: 'OFF', APPDATA: 'C:\\a' })).toBeUndefined();
     expect(openbotDbPath({})).toBeUndefined();
+  });
+});
+
+describe('consumo (tokens e custo)', () => {
+  function usageDb() {
+    const { path, db } = makeDb();
+    db.exec(`create table agent_usage_records (agent_id text, record_id text, session_id text, turn_id text, provider text, model text,
+      occurred_at text, tokens_json text, estimated_cost_usd real, rate_basis text, recorded_at text)`);
+    const add = (agent: string, provider: string, msAgo: number, tokens: object, cost: number | null) =>
+      db
+        .prepare('insert into agent_usage_records values (?,?,?,?,?,?,?,?,?,?,?)')
+        .run(agent, `r${Math.random()}`, 's', 't', provider, 'modelo-secreto', iso(msAgo), JSON.stringify(tokens), cost, 'BASE-SECRETA', iso(msAgo));
+    return { path, db, add };
+  }
+
+  it('soma 24 h e 7 dias por provedor e agente, sem contar preço ausente como zero', async () => {
+    const { path, db, add } = usageDb();
+    db.prepare('insert into projection_agents (agent_id, thread_id, agent_json) values (?,?,?)').run('a1', 't', JSON.stringify({ id: 'a1', name: 'Diretor Geral', provider: 'codex' }));
+    add('a1', 'codex', 60_000, { uncachedInput: 1000, cachedInput: 500, cacheCreation: 0, output: 250 }, 1.5);
+    add('a1', 'codex', 2 * 3_600_000, { uncachedInput: 100, cachedInput: null, cacheCreation: 10, output: 40 }, 0.5);
+    add('a2', 'hermes', 3_600_000, { uncachedInput: null, cachedInput: 4000, cacheCreation: 0, output: 100 }, null); // sem preço
+    add('a1', 'codex', 3 * 86_400_000, { uncachedInput: 7000, cachedInput: 0, cacheCreation: 0, output: 0 }, 9); // fora das 24 h
+    add('a3', 'claude', 8 * 86_400_000, { uncachedInput: 99999, cachedInput: 0, cacheCreation: 0, output: 0 }, 99); // fora da semana
+    db.close();
+
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    const u = st.usage()!;
+    expect(u.day).toEqual({ tokens: 1750 + 150 + 4100, costUsd: 2, unpriced: 1, records: 3 });
+    expect(u.week).toEqual({ tokens: 1750 + 150 + 4100 + 7000, costUsd: 11, unpriced: 1, records: 4 });
+    expect(u.providers.map((p) => p.provider)).toEqual(['codex', 'hermes']);
+    expect(u.providers[1]).toMatchObject({ provider: 'hermes', day: { costUsd: 0, unpriced: 1, tokens: 4100 } });
+    expect(u.topAgents.map((a) => [a.id, a.name])).toEqual([
+      ['a1', 'Diretor Geral'],
+      ['a2', undefined],
+    ]);
+    // Só números e nomes: nada de modelo nem da base do preço.
+    expect(JSON.stringify(u)).not.toMatch(/SECRET|secreto/i);
+    st.stop();
+  });
+
+  it('lê de novo só depois do intervalo e avisa quando os números mudam', async () => {
+    const { path, db, add } = usageDb();
+    let now = NOW;
+    let changes = 0;
+    const st = new OpenBotDbStatus(path, { now: () => now, onUsage: () => changes++ });
+    await st.load();
+    st.refresh();
+    expect(st.usage()!.day.records).toBe(0);
+    expect(changes).toBe(1); // do "sem leitura" para "zerado"
+
+    add('a1', 'codex', 1000, { uncachedInput: 10, cachedInput: 0, cacheCreation: 0, output: 5 }, 0.1);
+    now += OPENBOT_USAGE_EVERY_MS - 1;
+    st.refresh();
+    expect(st.usage()!.day.records).toBe(0); // ainda dentro do intervalo
+    now += 1;
+    st.refresh();
+    expect(st.usage()!.day).toMatchObject({ records: 1, tokens: 15, costUsd: 0.1 });
+    expect(changes).toBe(2);
+
+    now += OPENBOT_USAGE_EVERY_MS;
+    st.refresh(); // nada novo: não republica
+    expect(changes).toBe(2);
+    db.close();
+    st.stop();
+  });
+
+  it('banco sem a tabela de consumo: sem cartão, e o status de trabalho segue', async () => {
+    const { path, db } = makeDb();
+    db.prepare('insert into projection_agent_threads values (?,?)').run('t1', 'agent-a');
+    turn(db, '1', 't1', 'running', 1_000, false);
+    db.close();
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    expect(st.usage()).toBeUndefined();
+    expect(st.workingAgentIds().has('agent-a')).toBe(true);
+    st.stop();
+  });
+
+  it('summarizeUsage limita aos 5 agentes que mais gastaram nas 24 h', () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({ agent_id: `a${i}`, provider: 'codex', is_day: 1, records: 1, tokens: 10, cost: i, unpriced: 0 }));
+    const u = summarizeUsage(rows, new Map(), NOW);
+    expect(u.topAgents.map((a) => a.id)).toEqual(['a7', 'a6', 'a5', 'a4', 'a3']);
+    expect(u.day.costUsd).toBe(28);
   });
 });

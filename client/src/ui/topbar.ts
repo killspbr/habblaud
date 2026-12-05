@@ -8,6 +8,7 @@ import { FALLBACK_MARK, ICONS } from './icons';
 import { computeCounters, shellLine, shellWaitIn, shellWaitingAgents, waitingAgents, type Counters } from './model';
 import { TIMELAPSE_ICONS } from './timelapse-icons';
 import { focusPermission, nextPermissionAgent, permissionAgents } from './permission';
+import { OpenBotUsageCard } from './openbot-usage';
 import { UsageCards } from './usage';
 import { VersionChip } from './version';
 import { wordmark } from './widgets';
@@ -41,6 +42,7 @@ export class TopBar implements UiComponent {
   /** Próximo agente do botão de shells (cliques seguidos passam por todos, do que espera há mais tempo). */
   private shellCursor = 0;
   private usage: UsageCards;
+  private openbotUsage: OpenBotUsageCard;
   private version: VersionChip;
   private hadOpen = false;
   private sidebarBtn: HTMLButtonElement;
@@ -103,6 +105,7 @@ export class TopBar implements UiComponent {
     }
 
     this.usage = new UsageCards(ctx);
+    this.openbotUsage = new OpenBotUsageCard(ctx);
 
     this.sidebarBtn = iconButton(ICONS.sidebar, tr('Painel lateral ( [ )'), () => ctx.togglePanel('sidebar'), 'ui-btn-sidebar');
     this.feedBtn = iconButton(ICONS.feed, tr('Feed de atividade ( ] )'), () => ctx.togglePanel('feed'), 'ui-btn-feed');
@@ -155,6 +158,7 @@ export class TopBar implements UiComponent {
       ),
       counterWrap,
       this.usage.el,
+      this.openbotUsage.el,
       h('div', { class: 'ui-topbar__right' }, viewGroup, panelGroup),
     );
   }
@@ -220,6 +224,7 @@ export class TopBar implements UiComponent {
     this.renderShells(c.shells, now);
 
     this.usage.render();
+    this.openbotUsage.render();
     this.version.render();
     setHidden(this.spawnBtn, !access().spawn || store.mock || store.replaying);
 

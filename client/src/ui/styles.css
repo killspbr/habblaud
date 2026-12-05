@@ -917,6 +917,63 @@
   }
 }
 
+/* Consumo do OpenBot: cartão compacto ao lado dos cartões de uso das contas (cores e dica são os do cartão de conta). */
+.ui-obusage {
+  --acc: #ffb547;
+  width: auto;
+  min-width: 0;
+  flex: 0 0 auto;
+  margin-left: 8px;
+}
+
+.ui-obusage__mark {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 30px;
+  min-height: 30px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--acc) 70%, transparent);
+  color: var(--acc);
+  font: 800 11px/1 var(--font-ui);
+  letter-spacing: 0.03em;
+}
+
+.ui-obusage__window {
+  font-size: 10.5px;
+  color: var(--ui-muted);
+}
+
+.ui-obusage__line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.ui-obusage__cost {
+  font: 700 14px/1.15 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-obusage__sub,
+.ui-obusage__week {
+  font-size: 11px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-obusage[hidden] {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .ui-obusage {
+    display: none;
+  }
+}
+
 /* Uso por conta */
 .ui-usage {
   display: flex;

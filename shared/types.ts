@@ -381,6 +381,45 @@ export interface AccountInfo {
   usageStatus: 'ok' | 'stale' | 'disabled';
 }
 
+/** Consumo de uma janela de tempo (últimas 24 h ou 7 dias) dos agentes do OpenBot. */
+export interface OpenBotUsageWindow {
+  /** Tokens somados (entrada nova + em cache + criação de cache + saída). */
+  tokens: number;
+  /** Custo estimado em dólares, só dos registros que têm preço (equivalente em API, não a cobrança da assinatura). */
+  costUsd: number;
+  /** Registros sem preço (provedor que não informa custo): ficam fora de costUsd, nunca contam como zero. */
+  unpriced: number;
+  /** Registros de uso na janela. */
+  records: number;
+}
+
+export interface OpenBotUsageProvider {
+  /** Provedor do agente (antigravity, codex, claude, opencode, hermes, devin...). */
+  provider: string;
+  day: OpenBotUsageWindow;
+  week: OpenBotUsageWindow;
+}
+
+export interface OpenBotUsageAgent {
+  id: string;
+  /** Nome do agente no OpenBot, quando conhecido. */
+  name?: string;
+  provider: string;
+  day: OpenBotUsageWindow;
+}
+
+/** Uso de tokens e custo estimado dos agentes do OpenBot, lido do banco local dele (somente leitura, sem gastar token). */
+export interface OpenBotUsage {
+  /** Quando foi lido (epoch ms). */
+  at: number;
+  day: OpenBotUsageWindow;
+  week: OpenBotUsageWindow;
+  /** Por provedor, do que mais gastou nas 24 h para o que menos gastou. */
+  providers: OpenBotUsageProvider[];
+  /** Os agentes que mais consumiram nas últimas 24 h (no máximo 5). */
+  topAgents: OpenBotUsageAgent[];
+}
+
 export interface OfficeSnapshot {
   /** Incrementa a cada mudança. */
   rev: number;
@@ -428,6 +467,8 @@ export interface OfficeSnapshot {
      * e à linha do tempo). Ausente nos testes e no timelapse.
      */
     world?: WorldMeta;
+    /** Uso de tokens e custo estimado dos agentes do OpenBot (banco local do OpenBot). Ausente sem OpenBot ou sem o banco. */
+    openbotUsage?: OpenBotUsage;
   };
 }
 

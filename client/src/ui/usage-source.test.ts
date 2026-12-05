@@ -52,10 +52,11 @@ describe('cartão de uso de uma conta do Codex', () => {
 });
 
 describe('painel de uso', () => {
-  it('a conta do OpenCode não ganha cartão (nem o "Como ativar" do mod)', () => {
+  it('as contas do OpenCode e do OpenBot (externa) não ganham cartão (nem o "Como ativar" do mod)', () => {
     const accounts = [
       { id: '.claude', provider: 'claude' as const },
       { id: 'opencode', provider: 'opencode' as const },
+      { id: 'openbot', provider: 'external' as const },
       { id: '.codex', provider: 'codex' as const },
     ];
     expect(usageCardAccounts(accounts).map((a) => a.id)).toEqual(['.claude', '.codex']);

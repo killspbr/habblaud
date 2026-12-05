@@ -3986,4 +3986,17 @@ export const FR: Readonly<Record<string, string>> = {
   "Chave do hook do Codex com modo 0640: o usuário do container (uid {0}) é outro e a lê pelo grupo {1}.": "Clé du hook Codex en mode 0640 : l'utilisateur du conteneur (uid {0}) est un autre et la lit via le groupe {1}.",
   "  Codex {0} ({1}): {2}{3}": "  Codex {0} ({1}) : {2}{3}",
 
+  // client/src/ui/openbot-usage.ts
+  "{0} tokens": "{0} tokens",
+  "{0} sem preço": "{0} sans prix",
+  "24 h": "24 h",
+  "OpenBot: consumo dos agentes": "OpenBot : consommation des agents",
+  "Quem mais gastou nas últimas 24 h": "Les plus gros consommateurs des dernières 24 h",
+  "Consumo do OpenBot": "Consommation d’OpenBot",
+  "7 dias: {0}": "7 jours : {0}",
+  "Consumo do OpenBot, últimas 24 h: {0}": "Consommation d’OpenBot, dernières 24 h : {0}",
+  "Últimas 24 h": "Dernières 24 h",
+  "Últimos 7 dias": "7 derniers jours",
+  "Custo estimado a preço de API, como o OpenBot registra: não é a cobrança da assinatura.": "Coût estimé au tarif de l’API, tel qu’OpenBot l’enregistre : ce n’est pas la facturation de l’abonnement.",
+  "Provedores que não informam custo ficam de fora da soma em dólares (“sem preço”), mas os tokens contam.": "Les fournisseurs qui n’indiquent pas de coût sont exclus du total en dollars (« sans prix »), mais leurs tokens comptent.",
 };

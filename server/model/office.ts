@@ -12,6 +12,7 @@ import type {
   Notice,
   NoticeLevel,
   OfficeSnapshot,
+  OpenBotUsage,
   PendingReply,
   PermissionDecision,
   PermissionRequestInfo,
@@ -85,6 +86,8 @@ export interface OfficeDeps {
   ptys?: () => { status: PtyStatus; list: PtyInfo[] };
   /** Habblaud World (WorldService.meta; ver OfficeSnapshot.meta.world). */
   world?: () => WorldMeta;
+  /** Uso de tokens e custo dos agentes do OpenBot (OpenBotDbStatus.usage; ver OfficeSnapshot.meta.openbotUsage). */
+  openbotUsage?: () => OpenBotUsage | undefined;
   now?: () => number;
 }
 
@@ -1069,6 +1072,7 @@ export class Office {
     const sessions = new Map<string, number>();
     for (const a of real) if (a.kind === 'main' && a.status !== 'offline') sessions.set(a.account, (sessions.get(a.account) ?? 0) + 1);
     const ptys = this.deps.ptys?.();
+    const openbotUsage = this.deps.openbotUsage?.();
     return {
       rev: this.rev,
       serverTime: now,
@@ -1087,6 +1091,7 @@ export class Office {
         ...(ptys ? { pty: ptys.status } : {}),
         updates: this.deps.updates?.(),
         ...(this.deps.world ? { world: this.deps.world() } : {}),
+        ...(openbotUsage ? { openbotUsage } : {}),
       },
     };
   }

@@ -11,6 +11,7 @@
 import { join } from 'node:path';
 import { errMsg, log } from '../log';
 import { tr } from '../../shared/i18n';
+import type { OpenBotUsage, OpenBotUsageAgent, OpenBotUsageProvider, OpenBotUsageWindow } from '../../shared/types';
 
 /** Um turno "running" mais velho que isto é resto de um travamento, não trabalho de verdade. */
 export const OPENBOT_TURN_MAX_AGE_MS = 6 * 3_600_000;
@@ -43,6 +44,72 @@ const AGENTS_SQL = `
   select agent_id as id, json_extract(agent_json, '$.name') as name, json_extract(agent_json, '$.provider') as provider
     from projection_agents`;
 
+/** Consumo: últimas 24 h e 7 dias. */
+export const OPENBOT_USAGE_DAY_MS = 24 * 3_600_000;
+export const OPENBOT_USAGE_WEEK_MS = 7 * OPENBOT_USAGE_DAY_MS;
+/** O consumo muda devagar e a consulta soma alguns milhares de linhas: lê a cada 30 s, não a cada 2 s do status. */
+export const OPENBOT_USAGE_EVERY_MS = 30_000;
+const TOP_AGENTS = 5;
+
+// Tokens e custo por agente e provedor, só da última semana (occurred_at é ISO em UTC: a comparação de texto vale).
+// Só lê números (tokens_json e custo); o modelo, a base do preço e os ids de sessão e de turno não saem do banco.
+const USAGE_SQL = `
+  select agent_id, provider,
+         case when occurred_at >= ? then 1 else 0 end as is_day,
+         count(*) as records,
+         sum(coalesce(json_extract(tokens_json, '$.uncachedInput'), 0) + coalesce(json_extract(tokens_json, '$.cachedInput'), 0)
+           + coalesce(json_extract(tokens_json, '$.cacheCreation'), 0) + coalesce(json_extract(tokens_json, '$.output'), 0)) as tokens,
+         sum(coalesce(estimated_cost_usd, 0)) as cost,
+         sum(case when estimated_cost_usd is null then 1 else 0 end) as unpriced
+    from agent_usage_records
+   where occurred_at >= ?
+   group by agent_id, provider, is_day`;
+
+const emptyWindow = (): OpenBotUsageWindow => ({ tokens: 0, costUsd: 0, unpriced: 0, records: 0 });
+function addTo(w: OpenBotUsageWindow, r: { records: number; tokens: number; cost: number; unpriced: number }): void {
+  w.records += r.records;
+  w.tokens += r.tokens;
+  w.costUsd += r.cost;
+  w.unpriced += r.unpriced;
+}
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'bigint' ? Number(v) : 0);
+const round = (w: OpenBotUsageWindow): OpenBotUsageWindow => ({ ...w, costUsd: Math.round(w.costUsd * 1e4) / 1e4 });
+
+/** Soma as linhas da consulta (agente × provedor × dentro das 24 h ou não) no resumo do cartão de uso. Puro, para testar. */
+export function summarizeUsage(rows: Array<Record<string, unknown>>, names: ReadonlyMap<string, string>, at: number): OpenBotUsage {
+  const day = emptyWindow();
+  const week = emptyWindow();
+  const byProvider = new Map<string, { day: OpenBotUsageWindow; week: OpenBotUsageWindow }>();
+  const byAgent = new Map<string, OpenBotUsageAgent>();
+  for (const r of rows) {
+    const row = { records: num(r.records), tokens: num(r.tokens), cost: num(r.cost), unpriced: num(r.unpriced) };
+    const provider = typeof r.provider === 'string' && r.provider ? r.provider : '?';
+    const id = String(r.agent_id ?? '');
+    const isDay = num(r.is_day) === 1;
+    const p = byProvider.get(provider) ?? { day: emptyWindow(), week: emptyWindow() };
+    byProvider.set(provider, p);
+    addTo(week, row);
+    addTo(p.week, row);
+    if (!isDay) continue;
+    addTo(day, row);
+    addTo(p.day, row);
+    const name = names.get(id);
+    const a = byAgent.get(id) ?? { id, ...(name ? { name } : {}), provider, day: emptyWindow() };
+    byAgent.set(id, a);
+    addTo(a.day, row);
+  }
+  // Mais caro primeiro; sem preço (custo 0) desempata por tokens.
+  const byCost = (x: OpenBotUsageWindow, y: OpenBotUsageWindow) => y.costUsd - x.costUsd || y.tokens - x.tokens;
+  const providers: OpenBotUsageProvider[] = [...byProvider]
+    .map(([provider, v]) => ({ provider, day: round(v.day), week: round(v.week) }))
+    .sort((x, y) => byCost(x.day, y.day) || byCost(x.week, y.week));
+  const topAgents = [...byAgent.values()]
+    .map((a) => ({ ...a, day: round(a.day) }))
+    .sort((x, y) => byCost(x.day, y.day))
+    .slice(0, TOP_AGENTS);
+  return { at, day: round(day), week: round(week), providers, topAgents };
+}
+
 /** Agente do OpenBot como o banco o conhece (só os campos seguros). */
 export interface OpenBotDbAgent {
   id: string;
@@ -57,6 +124,8 @@ export interface OpenBotDbStatusOptions {
   open?: SqliteOpen;
   /** Intervalo da leitura em ms (padrão 2 s). */
   pollMs?: number;
+  /** Chamado quando o consumo (tokens e custo) muda, para o escritório publicar o snapshot novo. */
+  onUsage?: () => void;
 }
 
 export class OpenBotDbStatus {
@@ -66,13 +135,17 @@ export class OpenBotDbStatus {
   private db: SqliteLike | undefined;
   private working = new Set<string>();
   private agentList: OpenBotDbAgent[] = [];
+  private usageNow: OpenBotUsage | undefined;
+  private usageAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private warned = false;
+  private readonly onUsage: (() => void) | undefined;
 
   constructor(
     private readonly path: string,
     opts: OpenBotDbStatusOptions = {},
   ) {
+    this.onUsage = opts.onUsage;
     this.now = opts.now ?? Date.now;
     this.pollMs = opts.pollMs ?? 2_000;
     this.open = opts.open;
@@ -86,6 +159,11 @@ export class OpenBotDbStatus {
   /** Todos os agentes do OpenBot (última leitura), com ou sem Local scripts. */
   agents(): readonly OpenBotDbAgent[] {
     return this.agentList;
+  }
+
+  /** Tokens e custo estimado dos agentes (últimas 24 h e 7 dias); undefined sem o banco ou sem a tabela de uso. */
+  usage(): OpenBotUsage | undefined {
+    return this.usageNow;
   }
 
   /** Carrega o `node:sqlite` (ausente em Node antigo: o recurso fica desligado, o resto do Habblaud segue). */
@@ -146,6 +224,26 @@ export class OpenBotDbStatus {
     } catch {
       this.agentList = [];
     }
+    this.refreshUsage();
+  }
+
+  /** O consumo é independente do status e dos agentes: sem a tabela de uso, só o cartão some. */
+  private refreshUsage(): void {
+    const now = this.now();
+    if (this.usageAt && now - this.usageAt < OPENBOT_USAGE_EVERY_MS) return;
+    this.usageAt = now;
+    let next: OpenBotUsage | undefined;
+    try {
+      this.db ??= this.open!(this.path);
+      const rows = this.db.prepare(USAGE_SQL).all(new Date(now - OPENBOT_USAGE_DAY_MS).toISOString(), new Date(now - OPENBOT_USAGE_WEEK_MS).toISOString());
+      next = summarizeUsage(rows, new Map(this.agentList.map((a) => [a.id, a.name])), now);
+    } catch {
+      next = undefined;
+    }
+    // `at` muda a cada leitura: só republica quando os números mudam.
+    const same = JSON.stringify(next && { ...next, at: 0 }) === JSON.stringify(this.usageNow && { ...this.usageNow, at: 0 });
+    this.usageNow = next;
+    if (!same) this.onUsage?.();
   }
 
   private closeDb(): void {
