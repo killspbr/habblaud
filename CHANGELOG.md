@@ -20,6 +20,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Documentação da integração com o OpenBot refeita e adaptador antigo removido.** `docs/OPENBOT_INTEGRATION.md` descrevia o protótipo que dependia de uma rotina dentro do OpenBot; agora explica a integração atual (API Local scripts, banco somente leitura, exclusão automática de duplicados, cartão de consumo, autostart). `scripts/openbot-adapter.mjs` e o teste dele saíram: nada mais os usa.
 - **Só os agentes do OpenBot que têm boneco próprio ficam escondidos das fontes nativas.** Antes, `OpenBot\Agents\*` inteira era escondida e os agentes sem espelho sumiam do escritório. Agora o boneco do OpenBot também aparece "trabalhando": pega o status da sessão do Claude Code ou do Codex que o agente abriu na própria pasta, sem mostrar um segundo boneco.
 - **Agentes OpenBot mostram o caminho de resposta correto.** O Habblaud não oferece terminal nem anexos para agentes externos; os avisos orientam a resposta pelo OpenBot.
 

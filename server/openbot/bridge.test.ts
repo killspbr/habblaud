@@ -238,7 +238,7 @@ describe('OpenBot Local scripts integration', () => {
     const agentId = office.list()[0]!.id;
     expect(office.get(agentId)?.status).toBe('idle');
 
-    // 2. openbot-adapter.mjs publica turno em andamento (working)
+    // 2. Um evento externo publica turno em andamento (working)
     external.applyEvent({
       tool: 'openbot',
       toolLabel: 'OpenBot',
