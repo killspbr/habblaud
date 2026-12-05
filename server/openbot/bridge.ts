@@ -39,6 +39,11 @@ export interface OpenBotBridgeOptions {
   /** Rotinas e fila de cada agente (OpenBotDbStatus.agentLoad): viram linhas extras do boneco. */
   agentLoad?: () => ReadonlyMap<string, OpenBotAgentLoad>;
   /**
+   * Uma sala por provedor ("OpenBot - Antigravity", "OpenBot - Codex"...) em vez de uma sala "OpenBot" só; agentes cujo
+   * provedor o banco não informa ficam na sala "OpenBot". Padrão: ligado.
+   */
+  roomsByProvider?: boolean;
+  /**
    * Todos os agentes do OpenBot lidos do banco local. Os que não têm Local scripts (fora de `client.listAgents()`) viram
    * bonecos SÓ DE VISUALIZAÇÃO: mostram o status, mas não recebem mensagem nem aprovação pelo Habblaud.
    */
@@ -124,6 +129,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   private readonly workingAgentIds?: () => ReadonlySet<string>;
   private readonly workingSince?: () => ReadonlyMap<string, number>;
   private readonly agentLoad?: () => ReadonlyMap<string, OpenBotAgentLoad>;
+  private readonly roomsByProvider: boolean;
   /** Última lista de linhas extras enviada por agente (só reenvia quando muda). */
   private extrasApplied = new Map<string, string>();
   private readonly dbAgents?: () => readonly OpenBotDbAgent[];
@@ -138,6 +144,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     this.workingAgentIds = opts.workingAgentIds;
     this.workingSince = opts.workingSince;
     this.agentLoad = opts.agentLoad;
+    this.roomsByProvider = opts.roomsByProvider ?? true;
     this.agentsRoot = opts.agentsRoot ?? defaultOpenBotAgentsRoot();
     this.client = opts.client;
     this.external = opts.external;
@@ -162,6 +169,12 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.permissions?.setOpenBotSink(undefined);
+  }
+
+  /** Pasta (= sala) do boneco: a do OpenBot, ou a do provedor do agente. A sala é a do primeiro evento da sessão. */
+  private cwdOf(openbotAgentId: string): string {
+    const provider = this.providers.get(openbotAgentId);
+    return this.roomsByProvider && provider ? join(this.cwd, `OpenBot - ${providerLabel(provider)}`) : this.cwd;
   }
 
   private habblaudAgentId(openbotAgentId: string): string | undefined {
@@ -205,7 +218,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
       for (const d of extra.values()) {
         if (this.habblaudAgentId(d.id)) continue;
         this.nativeApplied.delete(d.id);
-        this.external.applyEvent({ tool: 'openbot', toolLabel: 'OpenBot', session: d.id, event: 'start', cwd: this.cwd, title: d.name });
+        this.external.applyEvent({ tool: 'openbot', toolLabel: 'OpenBot', session: d.id, event: 'start', cwd: this.cwdOf(d.id), title: d.name });
       }
       for (const a of agents) {
         nextMap.set(a.id, a);
@@ -218,7 +231,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
             toolLabel: 'OpenBot',
             session: a.id,
             event: 'start',
-            cwd: this.cwd,
+            cwd: this.cwdOf(a.id),
             title: a.name,
           });
         }

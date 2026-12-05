@@ -72,6 +72,7 @@ e precisa esconder só o que o OpenBot espelha.
 | --- | --- |
 | `HABBLAUD_OPENBOT_DB` | caminho de outro `openbot.db`; `0` ou `off` desliga o banco (status e consumo) |
 | `HABBLAUD_OPENBOT_AGENTS_DIR` | pasta raiz dos agentes (padrão `~\OpenBot\Agents`) |
+| `HABBLAUD_OPENBOT_ROOMS` | `single` junta todos os agentes numa sala "OpenBot" só; o padrão é uma sala por provedor ("OpenBot - Antigravity"...) |
 | `HABBLAUD_OPENBOT_EXCLUDE_CWDS` | lista (`;`) que **manda no lugar** da exclusão automática; o launcher a remove |
 | `HABBLAUD_EXTERNAL` | fonte de agentes externos, ligada por padrão; `0` desliga e o OpenBot deixa de aparecer |
 

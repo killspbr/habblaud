@@ -388,13 +388,16 @@ const messageFiles = config.messages && (!config.inDocker || deliveryFiles) ? ne
 // sem gastar token. HABBLAUD_OPENBOT_DB=off desliga; sem node:sqlite, o recurso se desliga sozinho.
 const openbotDb = external && openbotDbReady ? new OpenBotDbStatus(openbotDbReady, { onUsage: () => late.office?.markDirty() }) : undefined;
 late.openbotDb = openbotDb;
-void openbotDb?.start();
+// O bridge só começa depois de o banco carregar: a sala de cada agente (por provedor) depende da lista dele.
+const openbotDbStarted = (openbotDb?.start() ?? Promise.resolve()).catch(() => undefined);
 const openbotRuntime =
   external && !config.inDocker
     ? new OpenBotLocalBridge({
         workingAgentIds: openbotDb ? () => openbotDb.workingAgentIds() : undefined,
         workingSince: openbotDb ? () => openbotDb.workingSince() : undefined,
         agentLoad: openbotDb ? () => openbotDb.agentLoad() : undefined,
+        // HABBLAUD_OPENBOT_ROOMS=single junta todos os agentes do OpenBot numa sala só.
+        roomsByProvider: process.env.HABBLAUD_OPENBOT_ROOMS?.trim().toLowerCase() !== 'single',
         dbAgents: openbotDb ? () => openbotDb.agents() : undefined,
         client: new OpenBotLocalScriptsClient(),
         external,
@@ -429,7 +432,7 @@ const messages = config.messages
     })
   : undefined;
 late.messages = messages;
-openbotRuntime?.start();
+void openbotDbStarted.then(() => openbotRuntime?.start());
 
 // Terminal interativo (abrir/assumir sessões e encerrar agentes): opt-in com HABBLAUD_PTY=1, só com bind local, fora
 // do Docker, com node-pty e o executável do claude no PATH.

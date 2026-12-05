@@ -12,6 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Uma sala por provedor para os agentes do OpenBot.** Em vez de uma sala "OpenBot" com os 30 bonecos juntos, cada provedor tem a sua ("OpenBot - Antigravity", "OpenBot - Codex", "OpenBot - Hermes"...), o que facilita achar cada agente. Agentes cujo provedor o banco não informa ficam na sala "OpenBot". `HABBLAUD_OPENBOT_ROOMS=single` volta a juntar todos numa sala só. O bridge agora só começa depois de o banco do OpenBot carregar, porque a sala depende do provedor.
+
 - **Rotinas e fila dos agentes do OpenBot na gaveta do boneco.** Em "Estatísticas" aparecem quantas rotinas estão ativas, qual é a próxima (título e hora) e quantas mensagens estão na fila do agente. Vem do banco local do OpenBot (somente leitura, a cada 30 s): só contagens e o título da rotina, nunca a instrução dela. Entregas antigas e não terminadas (resto de travamento) não contam como fila. Internamente, `AgentInfo.extras` serve a qualquer fonte que queira mostrar linhas extras.
 
 - **Script de atualização do fork (`scripts/windows-update.ps1`).** Busca o upstream, faz o merge, roda `npm install` só se o `package-lock.json` mudou, faz o build e reinicia a tarefa agendada, confirmando que a porta 4748 voltou. `-Check` só mostra o que há de novo; `-NoMerge` só refaz o build e o reinício. Recusa árvore com mudanças não commitadas e, em conflito, cancela o merge e lista os arquivos. Não envia nada ao GitHub.

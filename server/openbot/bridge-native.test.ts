@@ -164,8 +164,8 @@ describe('OpenBotLocalBridge: agentes sem Local scripts (só visualização)', (
     await bridge.syncOnce();
     expect(office.list().length).toBe(2);
     expect(find(SEO)?.title).toBe('Especialista em SEO & Tráfego');
-    // Todos na sala "OpenBot" (pasta pai de Agents), não na pasta do servidor.
-    expect(office.roomName(find(SEO)!.roomId)).toBe(basename(dirname(ROOT)));
+    // Uma sala por provedor (sob a pasta OpenBot), não a pasta do servidor: os dois do Antigravity ficam juntos.
+    expect(office.roomName(find(SEO)!.roomId)).toBe('OpenBot - Antigravity');
     expect(find(SEO)?.roomId).toBe(find(DIRETOR_ID)?.roomId);
 
     // Só visualização: não recebe mensagem, e o Local scripts nunca foi consultado sobre ele.
@@ -187,6 +187,35 @@ describe('OpenBotLocalBridge: agentes sem Local scripts (só visualização)', (
     await bridge.syncOnce();
     expect(find(SEO)?.status).toBe('offline'); // sai do escritório depois do período de graça do Office
     expect(find(DIRETOR_ID)?.status).toBe('idle');
+
+    // Outro provedor = outra sala; sem provedor no banco, a sala "OpenBot" de sempre.
+    db = [db[0]!, { id: 'agent-hermes', name: 'Operador Hermes', provider: 'hermes' }, { id: 'agent-sem-provedor', name: 'Sem Provedor' } as (typeof db)[number]];
+    await bridge.syncOnce();
+    expect(office.roomName(find('agent-hermes')!.roomId)).toBe('OpenBot - Hermes');
+    expect(office.roomName(find('agent-sem-provedor')!.roomId)).toBe(basename(dirname(ROOT)));
+    expect(find('agent-hermes')!.roomId).not.toBe(find(DIRETOR_ID)!.roomId);
+  });
+
+  it('roomsByProvider: false junta todos os agentes na sala "OpenBot"', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openbot-auto-'));
+    temps.push(dir); // sem Local scripts: só os do banco
+    const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
+    const accounts = new AccountsService({ dirs: [], home: dir, env: {}, onChange: () => {} });
+    const external = new ExternalSource({ accounts, office, ttlMin: 30 });
+    const bridge = new OpenBotLocalBridge({
+      client: new OpenBotLocalScriptsClient({ automationDir: dir }),
+      external,
+      office,
+      agentsRoot: ROOT,
+      roomsByProvider: false,
+      dbAgents: () => [
+        { id: 'a-1', name: 'Um', provider: 'antigravity' },
+        { id: 'a-2', name: 'Dois', provider: 'hermes' },
+      ],
+    });
+    await bridge.syncOnce();
+    const rooms = new Set(office.list().map((a) => office.roomName(a.roomId)));
+    expect([...rooms]).toEqual([basename(dirname(ROOT))]);
   });
 
   it('se o Local scripts ficar fora do ar, o agente continua visível (só visualização) em vez de sumir', async () => {
