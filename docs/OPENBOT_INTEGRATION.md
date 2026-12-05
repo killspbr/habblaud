@@ -45,6 +45,97 @@ OpenBot (app)                          Habblaud (este fork, porta 4748)
 - A API do Local scripts (`%APPDATA%\OpenBot\automation\{url,token}`, só loopback) não informa status nem cria rotinas:
   por isso o status vem do banco.
 
+## Conector do Devin direto
+
+Demandas feitas **direto ao Devin** (CLI ou Desktop, fora do OpenBot) entram no escritório como um boneco só por sessão,
+na sala **"Devin"**. O conector não consulta modelo, não lê conversa e não gasta token: ele usa os hooks locais do próprio
+Devin e publica eventos na fonte de agentes externos do Habblaud.
+
+```
+Devin (CLI/Desktop) ── hooks locais ──▶ scripts/devin-hook.mjs ── POST /api/external/events ─▶ sala "Devin"
+```
+
+Instalação neste fork (a porta padrão do Habblaud upstream é 4747; aqui o servidor roda na **4748**):
+
+```powershell
+npm run devin:install -- --port 4748 --dry-run   # simula, sem gravar nada
+npm run devin:install -- --port 4748             # instala, com backup automático da configuração
+npm run devin:status -- --port 4748              # confere hooks e servidor
+npm run devin:uninstall                          # remove só os hooks do Habblaud
+```
+
+- O instalador acrescenta um grupo de hooks em `%APPDATA%\devin\config.json` (`~/.config/devin/config.json` fora do
+  Windows), sem tocar nos outros grupos — inclusive no hook de segurança já instalado. Antes de gravar, ele copia a
+  configuração para `config.json.habblaud-backup-<data>`. Depois da instalação, abra uma sessão nova do Devin (ou retome
+  uma) para os hooks carregarem.
+- `SessionStart` vira `start`, `UserPromptSubmit` vira `prompt` (sem texto visível, aparece o status "Trabalhando no
+  Devin"), `PreToolUse` vira `activity` com a ferramenta adaptada ao formato que o Habblaud já sabe descrever,
+  `PermissionRequest` e perguntas do Devin viram `waiting`, `Stop` vira `idle` e `SessionEnd` tira o boneco.
+- O `cwd` enviado é sempre a pasta fixa `~\OpenBot\Devin` (criada pelo instalador), porque a sala externa é o basename
+  dessa pasta. O `cwd` real da sessão serve apenas para a deduplicação.
+- **Deduplicação:** sessões cuja pasta de trabalho fica sob `~\OpenBot\Agents` (ou que trazem metadado do OpenBot) não
+  emitem evento nenhum. Esses agentes já aparecem uma vez como agentes do OpenBot.
+- O hook nunca decide permissão e nunca bloqueia o Devin: não imprime nada no stdout e sai com código 0 mesmo se o
+  Habblaud estiver fora do ar ou recusar um evento. Em erro, ele só avisa no stderr do hook.
+- Variáveis e opções: `HABBLAUD_PORT`, `--port`, `--room`, `--agents-root`, `HABBLAUD_DEVIN_ROOM`,
+  `HABBLAUD_OPENBOT_AGENTS_DIR` e `HABBLAUD_DEVIN_CONFIG` (ou `--config`, para apontar outra configuração em testes).
+
+Testes do conector: `server/test/devin-hook.test.ts` e `server/test/devin-install.test.ts`.
+
+## Conector do Antigravity direto
+
+Demandas feitas **direto ao Antigravity** (`agy`, fora do OpenBot) entram no escritório como um boneco só por sessão,
+na sala **"Antigravity"**. O conector também é local e não gasta token: o `hooks.json` global do Antigravity chama um
+script Node que publica eventos na fonte de agentes externos do Habblaud.
+
+```
+Antigravity (agy) ── hook nomeado habblaud ──▶ scripts/antigravity-hook.mjs ── POST /api/external/events ─▶ sala "Antigravity"
+```
+
+Instalação neste fork:
+
+```powershell
+npm run antigravity:install -- --port 4748 --dry-run   # simula, sem gravar nada
+npm run antigravity:install -- --port 4748             # instala, com backup automático do hooks.json
+npm run antigravity:status -- --port 4748              # confere hook e servidor
+npm run antigravity:uninstall                          # remove só o hook habblaud, com backup
+```
+
+- O instalador acrescenta o hook nomeado `habblaud` em `~/.gemini/config/hooks.json`, o arquivo compartilhado que o
+  próprio comando `/hooks` do Antigravity mantém. Hooks nomeados já existentes ficam intactos. Antes de gravar ou
+  remover, a cópia vai para `hooks.json.habblaud-backup-<data>`. Se já existir um hook estranho chamado `habblaud`,
+  ele não mexe. Depois da instalação, abra uma sessão nova do Antigravity.
+- O Antigravity 1.5.x também reconhece plugins em `~/.gemini/config/plugins`, mas nesta instalação o formato Agent
+  Plugins 1.1 ficou inerte em uma prova real (o plugin aparecia em `agy plugin list`, porém nenhum hook executou: as
+  flags server-side `enable-agent-plugins-spec*` não estavam ligadas). Por isso o conector usa o mecanismo legado de
+  hooks, que é o que o CLI carrega e executa hoje.
+- `SessionStart` vira `start`; `PreInvocation` com `invocationNum` 0 vira `prompt` (sem texto visível, aparece o
+  status "Trabalhando no Antigravity"); ferramentas de leitura viram `activity` já no `PreToolUse`; `Stop` vira
+  `idle`. As próximas invocações do mesmo turno não repetem a instrução.
+- **Espera por aprovação/pergunta:** o Antigravity 1.5.x não expõe `PermissionRequest` no contrato de hooks. Como
+  `PreToolUse` é o único ponto anterior à aprovação, ferramentas que normalmente pedem aprovação (`run_command`,
+  escrita/edição, navegador/computer use) entram como `waiting` no `PreToolUse` e viram a atividade real no
+  `PostToolUse`; se a execução for auto-aprovada, essa espera dura só milissegundos. Perguntas (`ask_question` e
+  afins) ficam esperando até a resposta.
+- **Fim da sessão:** também não existe `SessionEnd` no contrato de hooks do Antigravity 1.5.x. O boneco então fica
+  ocioso no `Stop` e sai pela limpeza normal de sessões externas ociosas do Habblaud (a mesma rede de segurança usada
+  quando uma ferramenta morre sem avisar). É uma limitação do contrato, não um gasto extra.
+- O `cwd` enviado é sempre a pasta fixa `~/OpenBot/Antigravity` (criada pelo instalador), porque a sala externa é o
+  basename dessa pasta. O `cwd` real da sessão serve apenas para a deduplicação.
+- **Deduplicação:** sessões da interface ACP — identificadas por `antigravity-acp` no `transcriptPath` ou no
+  `artifactDirectoryPath` — não emitem evento nenhum, porque são as sessões que o OpenBot já espelha. Sessões sob
+  `~/OpenBot/Agents` ou com metadado do OpenBot também são ignoradas como reforço.
+- O hook nunca decide permissão e nunca bloqueia o Antigravity: responde `{}` no stdout (o objeto vazio de
+  "sem intervenção"), exceto em `PreToolUse`, onde não responde nada — `{}` ali seria tratado como ausência de decisão
+  e negaria a ferramenta; o stdout vazio faz o Antigravity falhar aberto e seguir a permissão normal. O script sai com
+  código 0 mesmo se o Habblaud estiver fora do ar ou recusar um evento. Em erro, ele só avisa no stderr do hook. O
+  tempo limite registrado é 3 s e a chamada HTTP desiste em menos de 1 s.
+- Variáveis e opções: `HABBLAUD_PORT`, `--port`, `--room`, `--agents-root`, `HABBLAUD_ANTIGRAVITY_ROOM`,
+  `HABBLAUD_OPENBOT_AGENTS_DIR` e `HABBLAUD_ANTIGRAVITY_HOOKS` (ou `--config`, para apontar outro `hooks.json` em
+  testes). `--node` troca o executável Node registrado no hook.
+
+Testes do conector: `server/test/antigravity-hook.test.ts` e `server/test/antigravity-install.test.ts`.
+
 ## Rodar
 
 O launcher `start-habblaud-isolado.ps1` sobe o fork em `127.0.0.1:4748`, sem checagem de versão e sem o Habblaud World.
