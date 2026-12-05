@@ -49,7 +49,7 @@ import { OpenCodeSource } from './sources/opencode/source';
 import { ExternalSource } from './sources/external/source';
 import { OpenBotLocalBridge } from './openbot/bridge';
 import { OpenBotDbStatus, openbotDbPath } from './openbot/db-status';
-import { OpenBotLocalScriptsClient, openbotMirroredAgentDirs, readAutomationCreds } from './openbot/local-scripts';
+import { OpenBotLocalScriptsClient, defaultOpenBotAgentsRoot, openbotMirroredAgentDirs, readAutomationCreds } from './openbot/local-scripts';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -155,9 +155,15 @@ const office = new Office({
 // Deduplicação com o OpenBot: cada agente espelhado (Local scripts) já é um boneco "OpenBot"; a sessão nativa do
 // Claude Code/Codex que ele abre na própria pasta (OpenBot\Agents\<id>) é escondida. Só os espelhados: os demais agentes
 // do OpenBot seguem visíveis pelas fontes nativas. HABBLAUD_OPENBOT_EXCLUDE_CWDS (ou a do Codex/Claude) manda no lugar.
+// Com o banco local do OpenBot (openbot/db-status.ts, somente leitura) TODOS os agentes têm boneco, os sem Local scripts só
+// para visualização: a pasta Agents inteira sai das fontes nativas. Sem o banco, só os agentes espelhados pelo Local scripts.
+// HABBLAUD_OPENBOT_DB=off desliga o banco; sem o arquivo ou sem node:sqlite, o recurso fica de fora.
+const openbotDbFile = config.external && !config.inDocker ? openbotDbPath() : undefined;
+const openbotDbReady = openbotDbFile && existsSync(openbotDbFile) ? openbotDbFile : undefined;
 function openbotMirrorExcludes(): string[] | undefined {
   if (!config.external || config.inDocker) return undefined;
   if (process.env.HABBLAUD_OPENBOT_EXCLUDE_CWDS !== undefined) return undefined;
+  if (openbotDbReady) return [defaultOpenBotAgentsRoot()];
   try {
     return readAutomationCreds() ? openbotMirroredAgentDirs() : undefined;
   } catch {
@@ -372,13 +378,13 @@ const dictation = config.messages
 const messageFiles = config.messages && (!config.inDocker || deliveryFiles) ? new AttachmentStore() : undefined;
 // Status de trabalho de TODOS os agentes do OpenBot (qualquer provedor), lido do banco local dele em modo somente leitura,
 // sem gastar token. HABBLAUD_OPENBOT_DB=off desliga; sem node:sqlite, o recurso se desliga sozinho.
-const openbotDbPathResolved = external && !config.inDocker ? openbotDbPath() : undefined;
-const openbotDb = openbotDbPathResolved && existsSync(openbotDbPathResolved) ? new OpenBotDbStatus(openbotDbPathResolved) : undefined;
+const openbotDb = external && openbotDbReady ? new OpenBotDbStatus(openbotDbReady) : undefined;
 void openbotDb?.start();
 const openbotRuntime =
   external && !config.inDocker
     ? new OpenBotLocalBridge({
         workingAgentIds: openbotDb ? () => openbotDb.workingAgentIds() : undefined,
+        dbAgents: openbotDb ? () => openbotDb.agents() : undefined,
         client: new OpenBotLocalScriptsClient(),
         external,
         office,

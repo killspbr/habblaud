@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { Office } from '../model/office';
 import { NameStore } from '../model/names';
@@ -98,6 +98,90 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
     working = new Set();
     await bridge.syncOnce();
     expect(statusOf(PROSPEC_ID)).toBe('idle');
+  });
+});
+
+describe('OpenBotLocalBridge: agentes sem Local scripts (só visualização)', () => {
+  it('mostra o boneco e o status, nunca aceita mensagem, e encerra o boneco quando o agente some do banco', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openbot-auto-'));
+    temps.push(dir);
+    const urls: string[] = [];
+    const srv = createServer((req, res) => {
+      urls.push(`${req.method} ${req.url}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/v1/agents') res.end(JSON.stringify([{ id: DIRETOR_ID, name: 'Diretor Geral' }]));
+      else res.end(JSON.stringify({ prompts: [], approvals: [], browserTakeovers: [] }));
+    });
+    servers.push(srv);
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad address');
+    writeFileSync(join(dir, 'url'), `http://127.0.0.1:${addr.port}`);
+    writeFileSync(join(dir, 'token'), 'tok');
+
+    const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
+    const accounts = new AccountsService({ dirs: [], home: dir, env: {}, onChange: () => {} });
+    const external = new ExternalSource({ accounts, office, ttlMin: 30 });
+    const SEO = 'agent-55ba2da1-1b85-42a0-b713-05b1f9848a6b';
+    let db = [
+      { id: DIRETOR_ID, name: 'Diretor Geral', provider: 'antigravity' },
+      { id: SEO, name: 'Especialista em SEO & Tráfego', provider: 'antigravity' },
+    ];
+    let working = new Set<string>();
+    const bridge = new OpenBotLocalBridge({
+      client: new OpenBotLocalScriptsClient({ automationDir: dir }),
+      external,
+      office,
+      agentsRoot: ROOT,
+      workingAgentIds: () => working,
+      dbAgents: () => db,
+    });
+    const find = (id: string) => office.list().find((a) => a.sessionId === id);
+
+    await bridge.syncOnce();
+    expect(office.list().length).toBe(2);
+    expect(find(SEO)?.title).toBe('Especialista em SEO & Tráfego');
+    // Todos na sala "OpenBot" (pasta pai de Agents), não na pasta do servidor.
+    expect(office.roomName(find(SEO)!.roomId)).toBe(basename(dirname(ROOT)));
+    expect(find(SEO)?.roomId).toBe(find(DIRETOR_ID)?.roomId);
+
+    // Só visualização: não recebe mensagem, e o Local scripts nunca foi consultado sobre ele.
+    expect(bridge.canMessage(find(SEO)!.id)).toBe(false);
+    expect((await bridge.send(find(SEO)!.id, 'oi', 'c1')).ok).toBe(false);
+    expect(bridge.canMessage(find(DIRETOR_ID)!.id)).toBe(true);
+    expect(urls.some((u) => u.includes(SEO))).toBe(false);
+
+    // O status mostra o provedor.
+    working = new Set([SEO]);
+    await bridge.syncOnce();
+    expect(find(SEO)?.status).toBe('working');
+    expect(office.get(find(SEO)!.id)!.recent.some((r) => r.text.includes('Antigravity'))).toBe(true);
+    expect(find(DIRETOR_ID)?.status).toBe('idle');
+
+    // Some do banco: o boneco sai. O agente do Local scripts continua.
+    db = [db[0]!];
+    working = new Set();
+    await bridge.syncOnce();
+    expect(find(SEO)?.status).toBe('offline'); // sai do escritório depois do período de graça do Office
+    expect(find(DIRETOR_ID)?.status).toBe('idle');
+  });
+
+  it('se o Local scripts ficar fora do ar, o agente continua visível (só visualização) em vez de sumir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openbot-auto-'));
+    temps.push(dir); // sem url/token: Local scripts inativo
+    const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
+    const accounts = new AccountsService({ dirs: [], home: dir, env: {}, onChange: () => {} });
+    const external = new ExternalSource({ accounts, office, ttlMin: 30 });
+    const bridge = new OpenBotLocalBridge({
+      client: new OpenBotLocalScriptsClient({ automationDir: dir }),
+      external,
+      office,
+      agentsRoot: ROOT,
+      dbAgents: () => [{ id: DIRETOR_ID, name: 'Diretor Geral', provider: 'antigravity' }],
+    });
+    await bridge.syncOnce();
+    expect(office.list().length).toBe(1);
+    expect(bridge.canMessage(office.list()[0]!.id)).toBe(false);
   });
 });
 

@@ -4,7 +4,9 @@
 // (projection_turns) e a que agente cada conversa pertence (projection_agent_threads). Um turno `running` e sem
 // `completed_at` é um agente trabalhando, qualquer que seja o provedor (Codex, Claude, Antigravity, OpenCode...).
 //
-// Privacidade: só lê ids de agente e o status do turno; nunca o texto das mensagens. Abre o arquivo com readOnly e
+// Também lista os agentes (id, nome e provedor) para mostrar no escritório até os que não têm Local scripts.
+//
+// Privacidade: só lê ids de agente, nome, provedor e o status do turno; nunca o texto das mensagens nem as instruções. Abre o arquivo com readOnly e
 // `query_only`, então não escreve nada nem faz checkpoint do WAL do OpenBot.
 import { join } from 'node:path';
 import { errMsg, log } from '../log';
@@ -37,6 +39,18 @@ const WORKING_SQL = `
   select agent_id from projection_agents
    where thread_id in (select thread_id from projection_turns where status = 'running' and completed_at is null and started_at >= ?)`;
 
+const AGENTS_SQL = `
+  select agent_id as id, json_extract(agent_json, '$.name') as name, json_extract(agent_json, '$.provider') as provider
+    from projection_agents`;
+
+/** Agente do OpenBot como o banco o conhece (só os campos seguros). */
+export interface OpenBotDbAgent {
+  id: string;
+  name: string;
+  /** Provedor do agente (antigravity, opencode, hermes, devin, claude, codex...). */
+  provider?: string;
+}
+
 export interface OpenBotDbStatusOptions {
   now?: () => number;
   /** Abre o banco (testes); padrão: `node:sqlite` em modo somente leitura. */
@@ -51,6 +65,7 @@ export class OpenBotDbStatus {
   private open: SqliteOpen | undefined;
   private db: SqliteLike | undefined;
   private working = new Set<string>();
+  private agentList: OpenBotDbAgent[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private warned = false;
 
@@ -66,6 +81,11 @@ export class OpenBotDbStatus {
   /** Agentes do OpenBot com um turno em andamento (última leitura). */
   workingAgentIds(): ReadonlySet<string> {
     return this.working;
+  }
+
+  /** Todos os agentes do OpenBot (última leitura), com ou sem Local scripts. */
+  agents(): readonly OpenBotDbAgent[] {
+    return this.agentList;
   }
 
   /** Carrega o `node:sqlite` (ausente em Node antigo: o recurso fica desligado, o resto do Habblaud segue). */
@@ -110,6 +130,21 @@ export class OpenBotDbStatus {
       this.working = new Set();
       this.closeDb();
       this.warnOnce(tr('OpenBot: não consegui ler o status no banco local ({0})', [errMsg(err)]));
+    }
+    // A lista de agentes é independente do status: um esquema sem esses campos não derruba o "trabalhando".
+    try {
+      this.db ??= this.open(this.path);
+      this.agentList = this.db
+        .prepare(AGENTS_SQL)
+        .all()
+        .flatMap((r): OpenBotDbAgent[] => {
+          const id = typeof r.id === 'string' ? r.id : '';
+          const name = typeof r.name === 'string' ? r.name.trim() : '';
+          if (!id || !name) return [];
+          return [{ id, name, ...(typeof r.provider === 'string' && r.provider ? { provider: r.provider } : {}) }];
+        });
+    } catch {
+      this.agentList = [];
     }
   }
 

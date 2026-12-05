@@ -1,9 +1,10 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AgentInfo, AskQuestion, PermissionAnswer } from '../../shared/types';
 import { tr } from '../../shared/i18n';
 import type { PermissionRegistry, OpenBotSink } from '../permissions/registry';
 import type { ExternalLive } from '../sources/external/source';
 import { isCwdUnderPrefixes, type ExcludedSessionStatus } from '../sources/exclude-cwd';
+import type { OpenBotDbAgent } from './db-status';
 import {
   defaultOpenBotAgentsRoot,
   OpenBotLocalScriptsClient,
@@ -33,6 +34,26 @@ export interface OpenBotBridgeOptions {
   agentsRoot?: string;
   /** Ids de agente do OpenBot com um turno em andamento (lido do banco local, db-status.ts); vale para qualquer provedor. */
   workingAgentIds?: () => ReadonlySet<string>;
+  /**
+   * Todos os agentes do OpenBot lidos do banco local. Os que não têm Local scripts (fora de `client.listAgents()`) viram
+   * bonecos SÓ DE VISUALIZAÇÃO: mostram o status, mas não recebem mensagem nem aprovação pelo Habblaud.
+   */
+  dbAgents?: () => readonly OpenBotDbAgent[];
+}
+
+/** Nome da ferramenta de cada provedor do OpenBot, para o texto "Trabalhando no ...". */
+const PROVIDER_LABEL: Record<string, string> = {
+  antigravity: 'Antigravity',
+  opencode: 'OpenCode',
+  hermes: 'Hermes',
+  devin: 'Devin',
+  claude: 'Claude Code',
+  codex: 'Codex',
+};
+
+export function providerLabel(provider: string | undefined): string {
+  if (!provider) return 'OpenBot';
+  return PROVIDER_LABEL[provider.toLowerCase()] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
 type NativeState = 'working' | 'waiting' | 'idle';
@@ -82,8 +103,14 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   private readonly nativeStatuses?: () => ExcludedSessionStatus[];
   private readonly agentsRoot: string;
   private readonly workingAgentIds?: () => ReadonlySet<string>;
+  private readonly dbAgents?: () => readonly OpenBotDbAgent[];
+  /** Agentes sem Local scripts, mostrados só para visualização (openbotAgentId -> agente do banco). */
+  private viewOnly = new Map<string, OpenBotDbAgent>();
+  /** openbotAgentId -> provedor (do banco), para o texto de "trabalhando". */
+  private providers = new Map<string, string>();
 
   constructor(opts: OpenBotBridgeOptions) {
+    this.dbAgents = opts.dbAgents;
     this.nativeStatuses = opts.nativeStatuses;
     this.workingAgentIds = opts.workingAgentIds;
     this.agentsRoot = opts.agentsRoot ?? defaultOpenBotAgentsRoot();
@@ -91,7 +118,8 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     this.external = opts.external;
     this.office = opts.office;
     this.permissions = opts.permissions;
-    this.cwd = opts.cwd ?? process.cwd();
+    // Sala dos bonecos do OpenBot: a pasta "OpenBot" (pai de Agents), em vez da pasta de quem roda o servidor.
+    this.cwd = opts.cwd ?? dirname(this.agentsRoot);
     this.pollMs = opts.pollMs ?? 3_000;
   }
 
@@ -144,6 +172,16 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     try {
       const agents = await this.client.listAgents();
       const nextMap = new Map<string, OpenBotLocalAgent>();
+      const dbAgents = this.dbAgents?.() ?? [];
+      this.providers = new Map(dbAgents.flatMap((d) => (d.provider ? [[d.id, d.provider] as const] : [])));
+      // Sem Local scripts: só visualização. Quem some da API mas continua no banco (OpenBot reiniciando) não é encerrado.
+      const apiIds = new Set(agents.map((a) => a.id));
+      const extra = new Map<string, OpenBotDbAgent>(dbAgents.filter((d) => !apiIds.has(d.id)).map((d) => [d.id, d] as const));
+      for (const d of extra.values()) {
+        if (this.habblaudAgentId(d.id)) continue;
+        this.nativeApplied.delete(d.id);
+        this.external.applyEvent({ tool: 'openbot', toolLabel: 'OpenBot', session: d.id, event: 'start', cwd: this.cwd, title: d.name });
+      }
       for (const a of agents) {
         nextMap.set(a.id, a);
         const existing = this.habblaudAgentId(a.id);
@@ -161,7 +199,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
         }
       }
       for (const prevId of this.activeAgents.keys()) {
-        if (!nextMap.has(prevId)) {
+        if (!nextMap.has(prevId) && !extra.has(prevId)) {
           this.waitingAgents.delete(prevId);
           this.external.applyEvent({
             tool: 'openbot',
@@ -172,6 +210,13 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
         }
       }
       this.activeAgents = nextMap;
+      for (const prevId of this.viewOnly.keys()) {
+        if (!extra.has(prevId) && !nextMap.has(prevId)) {
+          this.external.applyEvent({ tool: 'openbot', toolLabel: 'OpenBot', session: prevId, event: 'end' });
+          this.nativeApplied.delete(prevId);
+        }
+      }
+      this.viewOnly = extra;
 
       const seenKeys = new Set<string>();
       const resolvedToIdle: OpenBotLocalAgent[] = [];
@@ -257,6 +302,10 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
         }
       }
 
+      for (const d of extra.values()) {
+        if (this.habblaudAgentId(d.id)) this.applyNative(d, natives);
+      }
+
       for (const [key] of [...this.pendingMeta.entries()]) {
         if (!seenKeys.has(key)) {
           this.pendingMeta.delete(key);
@@ -288,7 +337,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     const mine = natives.filter((s) => isCwdUnderPrefixes(s.cwd, [dir]));
     let next = nativeStateOf(mine);
     // Turno em andamento no banco do OpenBot (qualquer provedor). Esperando (da sessão nativa) continua valendo mais.
-    if (next.state === 'idle' && this.workingAgentIds?.().has(a.id)) next = { state: 'working', label: 'OpenBot' };
+    if (next.state === 'idle' && this.workingAgentIds?.().has(a.id)) next = { state: 'working', label: providerLabel(this.providers.get(a.id)) };
     if (next.state === (this.nativeApplied.get(a.id) ?? 'idle')) return;
     this.nativeApplied.set(a.id, next.state);
     const base = { tool: 'openbot', toolLabel: 'OpenBot', session: a.id, title: a.name } as const;

@@ -21,7 +21,7 @@ function makeDb(): { path: string; db: DatabaseSync } {
   db.exec(`
     create table projection_turns (turn_id text, thread_id text, status text, started_at text, completed_at text, message_json text);
     create table projection_agent_threads (thread_id text, agent_id text);
-    create table projection_agents (agent_id text, thread_id text);
+    create table projection_agents (agent_id text, thread_id text, agent_json text);
   `);
   return { path, db };
 }
@@ -37,7 +37,7 @@ describe('OpenBotDbStatus', () => {
     link.run('t-dev', 'agent-dev');
     link.run('t-old', 'agent-travado');
     link.run('t-done', 'agent-concluido');
-    db.prepare('insert into projection_agents values (?,?)').run('agent-so-em-agents', 't-via-agents');
+    db.prepare('insert into projection_agents (agent_id, thread_id) values (?,?)').run('agent-so-em-agents', 't-via-agents');
 
     turn(db, '1', 't-dir', 'running', 30_000, false); // trabalhando
     turn(db, '2', 't-dev', 'completed', 60_000, true); // acabou
@@ -77,8 +77,43 @@ describe('OpenBotDbStatus', () => {
     const { path, db } = makeDb();
     db.close();
     const ro = new DatabaseSync(path, { readOnly: true });
-    expect(() => ro.exec("insert into projection_agents values ('x','y')")).toThrow();
+    expect(() => ro.exec("insert into projection_agents (agent_id, thread_id) values ('x','y')")).toThrow();
     ro.close();
+  });
+
+  it('lista os agentes com id, nome e provedor, sem ler instruções nem prévias', async () => {
+    const { path, db } = makeDb();
+    const add = db.prepare('insert into projection_agents (agent_id, thread_id, agent_json) values (?,?,?)');
+    add.run('agent-a', 't-a', JSON.stringify({ id: 'agent-a', name: 'Gerente de RH', provider: 'opencode', description: 'SEGREDO-DESCRICAO', preview: 'SEGREDO-PREVIA' }));
+    add.run('agent-b', 't-b', JSON.stringify({ id: 'agent-b', name: '  Operador LinkedIn ', provider: 'claude', allowAutomation: true }));
+    add.run('agent-sem-nome', 't-c', JSON.stringify({ id: 'agent-sem-nome', provider: 'hermes' }));
+    add.run('agent-sem-json', 't-d', null);
+    db.close();
+
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    expect([...st.agents()].sort((x, y) => x.id.localeCompare(y.id))).toEqual([
+      { id: 'agent-a', name: 'Gerente de RH', provider: 'opencode' },
+      { id: 'agent-b', name: 'Operador LinkedIn', provider: 'claude' },
+    ]);
+    expect(JSON.stringify(st.agents())).not.toContain('SEGREDO');
+    st.stop();
+  });
+
+  it('esquema sem os campos dos agentes não derruba o status de trabalho', async () => {
+    const { path, db } = makeDb();
+    db.exec('drop table projection_agents');
+    db.exec('create table projection_agents (agent_id text, thread_id text)');
+    db.prepare('insert into projection_agent_threads values (?,?)').run('t1', 'agent-a');
+    turn(db, '1', 't1', 'running', 1_000, false);
+    db.close();
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    expect(st.workingAgentIds().has('agent-a')).toBe(true);
+    expect(st.agents()).toEqual([]);
+    st.stop();
   });
 
   it('banco ausente ou com outro esquema não derruba nada: fica vazio e volta quando der', async () => {
