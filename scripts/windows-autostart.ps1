@@ -12,6 +12,7 @@ param(
     [string]$Action = 'status'
 )
 
+$ErrorActionPreference = 'Stop'
 $TaskName = 'CLR-Habblaud-Fork'
 $Port = 4748
 $Root = Split-Path -Parent $PSScriptRoot
@@ -31,13 +32,14 @@ switch ($Action) {
         New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
         $cmd = "& '$Launcher' *>&1 | Out-File -FilePath '$Log' -Append -Encoding utf8"
         $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$cmd`""
-        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $Root
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+        $taskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $Root
+        $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+        $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
             -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+        $taskPrincipal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName $TaskName -Description "Habblaud (fork com OpenBot) em http://127.0.0.1:$Port. Inicia ao entrar no Windows." `
-            -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+            -Action $taskAction -Trigger $taskTrigger -Settings $taskSettings -Principal $taskPrincipal -Force | Out-Null
+        if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) { throw "Não consegui criar a tarefa '$TaskName'." }
         Write-Host "Tarefa '$TaskName' criada: o fork sobe ao entrar no Windows (log: $Log)."
         $owner = Get-PortOwner
         if ($owner) {
