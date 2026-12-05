@@ -7,7 +7,8 @@
 //
 // Eventos (campo `event`):
 //   start     a sessão abriu (o personagem chega ocioso)
-//   prompt    nova instrução (`text`): fica trabalhando
+//   prompt    nova instrução (`text`): fica trabalhando e o feed mostra "Nova tarefa: “texto”". Com `kind`, o `text`
+//             é só um status (ex.: "Trabalhando no Antigravity"): aparece como está, com o ícone do tipo
 //   activity  o que está fazendo agora: `kind` + `text` (+ `detail`), ou `toolName` + `input` no formato do Claude
 //             Code (Bash, Read, Edit...), descrito como as atividades do Claude Code
 //   waiting   precisa de você (`text` = o motivo): levanta a mão
@@ -232,7 +233,9 @@ export class ExternalSource implements AgentSource, ExternalLive {
         break;
       case 'prompt': {
         const text = ev.text?.trim();
-        if (text) office.addActivity(key, { id: this.activityId(s, now), at: now, ...describePrompt(maskSecrets(text)) }, true);
+        // Com `kind` o texto é um status, não uma instrução: sem o "Nova tarefa:" e sem contar como chamada de ferramenta.
+        const act = ev.kind ? externalActivity({ ...ev, text }, this.activityId(s, now), now) : text ? { id: this.activityId(s, now), at: now, ...describePrompt(maskSecrets(text)) } : undefined;
+        if (act) office.addActivity(key, act, true);
         this.setStatus(s, 'working');
         break;
       }

@@ -342,7 +342,8 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     this.nativeApplied.set(a.id, next.state);
     const base = { tool: 'openbot', toolLabel: 'OpenBot', session: a.id, title: a.name } as const;
     if (next.state === 'working') {
-      this.external.applyEvent({ ...base, event: 'prompt', text: tr('Trabalhando no {0}', [next.label ?? 'OpenBot']) });
+      // `kind`: é um status, não uma instrução nova — o feed mostra "Trabalhando no X", não "Nova tarefa: “Trabalhando no X”".
+      this.external.applyEvent({ ...base, event: 'prompt', kind: 'think', text: tr('Trabalhando no {0}', [next.label ?? 'OpenBot']) });
     } else if (next.state === 'waiting') {
       this.external.applyEvent({ ...base, event: 'waiting', text: next.waitingFor || tr('Aguardando no {0}', [next.label ?? 'OpenBot']) });
     } else {

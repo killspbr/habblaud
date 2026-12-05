@@ -89,6 +89,8 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
     expect(statusOf(PROSPEC_ID)).toBe('working');
     expect(statusOf(DIRETOR_ID)).toBe('idle');
     expect(activityTexts(PROSPEC_ID).some((t) => t.includes('OpenBot'))).toBe(true);
+    // É um status, não uma instrução: o feed não diz "Nova tarefa:".
+    expect(activityTexts(PROSPEC_ID).some((t) => /Nova tarefa/.test(t))).toBe(false);
 
     const n = activityTexts(PROSPEC_ID).length;
     await bridge.syncOnce();

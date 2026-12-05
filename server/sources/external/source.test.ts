@@ -68,6 +68,20 @@ describe('ExternalSource', () => {
     expect(w.source.applyEvent({ tool: 'grok', session: 's1', event: 'idle' })).toEqual({ ok: true });
   });
 
+  it('prompt com kind é um status: aparece como está, sem "Nova tarefa:" e sem contar como ferramenta', () => {
+    const w = setup();
+    w.ev({ event: 'prompt', kind: 'think', text: 'Trabalhando no Antigravity' });
+    expect(w.agent()?.status).toBe('working');
+    expect(w.agent()?.activity).toMatchObject({ kind: 'think', icon: '💭', text: 'Trabalhando no Antigravity' });
+    expect(w.agent()?.activity?.text).not.toMatch(/Nova tarefa/);
+    expect(w.agent()?.stats.toolCalls).toBe(0);
+    // Sem texto, só muda o status.
+    w.ev({ event: 'idle' });
+    w.ev({ event: 'prompt', kind: 'think' });
+    expect(w.agent()?.status).toBe('working');
+    expect(w.agent()?.activity?.text).toBe('Concluiu'); // a do fim do turno; nenhuma atividade vazia foi criada
+  });
+
   it('prompt e activity deixam trabalhando; waiting levanta a mão; idle volta a ocioso', () => {
     const w = setup();
     w.ev({ event: 'prompt', text: 'Corrija o teste do login' });
