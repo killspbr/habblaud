@@ -215,7 +215,7 @@ export class ExternalSource implements AgentSource, ExternalLive {
     }
     s.lastAt = now;
     const office = this.opts.office;
-    // Pasta nova num evento de sessão que já existe: o personagem muda de sala (ex.: agente do OpenBot que sai do descanso).
+    // Pasta nova num evento de sessão que já existe: o personagem muda de sala (ex.: entrou numa worktree).
     if (ev.cwd && ev.cwd !== s.cwd && office.has(key)) {
       s.cwd = ev.cwd;
       office.moveMain(key, ev.cwd);

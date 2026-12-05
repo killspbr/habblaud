@@ -936,6 +936,7 @@ export const FR: Readonly<Record<string, string>> = {
 
   // client/src/world/render/overlay.ts
   "Recepção": "Accueil",
+  "Áreas comuns": "Espaces communs",
   "Banheiros": "Toilettes",
   "Copa": "Cuisine",
   "Lounge": "Salon",

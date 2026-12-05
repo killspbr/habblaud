@@ -24,6 +24,7 @@ import { errMsg, log } from './log';
 import { NameStore } from './model/names';
 import { Office } from './model/office';
 import { RoomAliases } from './model/room-aliases';
+import { toolRoomOf } from './model/rooms';
 import { createPtyRoutes } from './http/pty';
 import { claudeBinFrom, isExecutableFile, loadPty, PtyManager, type ScreenFactory, type SpawnPty } from './pty/manager';
 import { loadHeadlessScreen } from './pty/screen';
@@ -137,6 +138,8 @@ const office = new Office({
   names,
   roomAlias: (path) => roomAliases.get(path),
   roomTitles: config.roomTitles,
+  roomOf: config.roomsByTool ? toolRoomOf : undefined,
+  restIdleMs: config.restIdleMin * 60_000,
   version: config.version,
   // No modo dev o Vite serve o cliente direto do código-fonte: não há build para comparar.
   build: config.dev ? undefined : createBuildReader(config.rootDir),
@@ -386,11 +389,6 @@ const dictation = config.messages
 const messageFiles = config.messages && (!config.inDocker || deliveryFiles) ? new AttachmentStore() : undefined;
 // Status de trabalho de TODOS os agentes do OpenBot (qualquer provedor), lido do banco local dele em modo somente leitura,
 // sem gastar token. HABBLAUD_OPENBOT_DB=off desliga; sem node:sqlite, o recurso se desliga sozinho.
-/** HABBLAUD_OPENBOT_REST_AFTER_H em ms; ausente ou inválido = o padrão do bridge. */
-function restAfterOf(raw: string | undefined): number | undefined {
-  const h = Number.parseFloat(raw ?? '');
-  return Number.isFinite(h) && h >= 0 ? h * 3_600_000 : undefined;
-}
 const openbotDb = external && openbotDbReady ? new OpenBotDbStatus(openbotDbReady, { onUsage: () => late.office?.markDirty() }) : undefined;
 late.openbotDb = openbotDb;
 // O bridge só começa depois de o banco carregar: a sala de cada agente (por provedor) depende da lista dele.
@@ -401,9 +399,6 @@ const openbotRuntime =
         workingAgentIds: openbotDb ? () => openbotDb.workingAgentIds() : undefined,
         workingSince: openbotDb ? () => openbotDb.workingSince() : undefined,
         agentLoad: openbotDb ? () => openbotDb.agentLoad() : undefined,
-        lastTurnAt: openbotDb ? () => openbotDb.lastTurnAt() : undefined,
-        // HABBLAUD_OPENBOT_REST_AFTER_H: horas sem turno para ir à sala de descanso (padrão 168 = 7 dias; 0 desliga).
-        restAfterMs: restAfterOf(process.env.HABBLAUD_OPENBOT_REST_AFTER_H),
         dbAgents: openbotDb ? () => openbotDb.agents() : undefined,
         client: new OpenBotLocalScriptsClient(),
         external,

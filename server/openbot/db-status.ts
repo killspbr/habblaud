@@ -125,7 +125,7 @@ export interface OpenBotAgentLoad {
   queued: number;
 }
 
-// Início do turno mais recente de cada agente (só a data): quem não trabalha há muito tempo vai para a sala de descanso.
+// Início do turno mais recente de cada agente (só a data).
 const LAST_TURN_SQL = `
   select agent_id, max(started_at) as last from (
     select t.agent_id as agent_id, r.started_at as started_at

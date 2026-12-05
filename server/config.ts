@@ -45,6 +45,10 @@ export interface ServerConfig {
   timeline: boolean;
   /** Nomeia cada sala com o título da sessão do agente principal, em vez do nome da pasta; HABBLAUD_ROOM_TITLES=1 liga. */
   roomTitles: boolean;
+  /** Uma sala por ferramenta (Claude, Codex, OpenCode, Grok) em vez de uma por pasta de projeto; HABBLAUD_ROOMS_BY_TOOL=1 liga. */
+  roomsByTool: boolean;
+  /** Minutos de ociosidade para o agente ir às áreas comuns (copa, lounge...); 0 desliga (padrão). HABBLAUD_REST_IDLE_MIN. */
+  restIdleMin: number;
   /** Raiz do projeto (onde fica o package.json); serve dist/client a partir daqui. */
   rootDir: string;
   version: string;
@@ -143,6 +147,12 @@ export function parseOpenCodeConfig(env: NodeJS.ProcessEnv): { config?: OpenCode
 export function externalTtlOf(v: string | undefined): number | undefined {
   const n = Number.parseInt(v?.trim() ?? '', 10);
   return Number.isInteger(n) && n >= 1 && n <= 1440 ? n : undefined;
+}
+
+/** Número >= 0 de uma variável de ambiente; ausente ou inválido vale 0. */
+function nonNegativeNumber(v: string | undefined): number {
+  const n = Number(v?.trim());
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 export function isTruthy(v: string | undefined): boolean {
@@ -326,6 +336,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     messages: messagesOffReason(env, host, inDocker) === undefined,
     timeline: !env.HABBLAUD_TIMELINE?.trim() || isTruthy(env.HABBLAUD_TIMELINE),
     roomTitles: isTruthy(env.HABBLAUD_ROOM_TITLES),
+    roomsByTool: isTruthy(env.HABBLAUD_ROOMS_BY_TOOL),
+    restIdleMin: nonNegativeNumber(env.HABBLAUD_REST_IDLE_MIN),
     rootDir,
     version: pkg.version,
     repo: pkg.repo,

@@ -118,3 +118,14 @@ export class SlotAllocator {
     }
   }
 }
+
+/** Nome da sala de cada ferramenta nativa quando a sala vale por ferramenta (HABBLAUD_ROOMS_BY_TOOL). */
+const TOOL_ROOMS: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok' };
+
+/**
+ * Sala por ferramenta: Claude Code, Codex, OpenCode e Grok ficam cada um na própria sala, qualquer que seja o projeto.
+ * As fontes externas (OpenBot, Devin, Antigravity...) escolhem a pasta/sala sozinhas e ficam como vieram.
+ */
+export function toolRoomOf(provider: string): string | undefined {
+  return TOOL_ROOMS[provider];
+}

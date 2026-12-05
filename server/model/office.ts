@@ -31,6 +31,7 @@ import { nameKey, type AppearanceParts } from '../../shared/appearance';
 import { DemoSimulator } from '../../shared/demo/simulator';
 import { describeGitHubEvent, githubEventKey, RoomEffects, type GitHubEvent } from '../../shared/github';
 import { hash32 } from '../../shared/hash';
+import { REST_ROOM_ID } from '../../shared/rest-room';
 import { nameFromType, uniqueName } from '../../shared/names';
 import { applyPermission } from '../permissions/registry';
 import type { NameStore, StoredCharacter } from './names';
@@ -63,6 +64,13 @@ export interface OfficeDeps {
   roomAlias?: (path: string) => string | undefined;
   /** Nomeia a sala com o título da sessão do agente principal quando não há apelido (HABBLAUD_ROOM_TITLES). */
   roomTitles?: boolean;
+  /**
+   * Sala de produção do agente: devolve o id (cwd) da sala em que ele fica, no lugar da pasta do projeto. Com isto uma sala
+   * vale por ferramenta ("Claude", "Codex"...) e não por projeto. Sem a função (ou devolvendo undefined), vale a pasta.
+   */
+  roomOf?: (provider: Provider, cwd: string) => string | undefined;
+  /** Ocioso há tanto tempo (ms), o agente sai da sala de produção para as áreas comuns (copa, lounge...); 0/ausente desliga. */
+  restIdleMs?: number;
   version: string;
   /** Build do cliente servido (ver OfficeSnapshot.meta.build); ausente no modo dev e nos testes. */
   build?: () => string | undefined;
@@ -144,6 +152,8 @@ interface AgentRecord {
   info: AgentInfo;
   history: Activity[];
   removeAt?: number;
+  /** Sala de produção a que o agente volta quando sai do descanso (só enquanto `info.roomId` é REST_ROOM_ID). */
+  homeRoom?: string;
   /** Início do turno atual (para "Concluiu em X"). */
   turnStart?: number;
   /** Atividade "Concluiu" sintetizada pela mudança de status (substituída pela do transcript, se vier). */
@@ -314,6 +324,7 @@ export class Office {
   }
 
   roomName(roomId: string): string {
+    if (roomId === REST_ROOM_ID) return tr('Áreas comuns');
     return this.roomNames.get(roomId) ?? roomId.split('/').filter(Boolean).pop() ?? roomId;
   }
 
@@ -343,7 +354,7 @@ export class Office {
       this.setStatus(p.id, p.status, p.waitingFor);
       return;
     }
-    const roomId = normalizeCwd(p.cwd);
+    const roomId = this.placeRoom(p.provider, p.cwd);
     this.ensureRoom(roomId, now);
     const chosen = this.roomCharacter(roomId, p.id, p.sessionId);
     // A mesma sessão retomada noutro processo (ex.: "Assumir aqui") mantém o nome, mesmo com o processo antigo
@@ -394,11 +405,31 @@ export class Office {
   moveMain(id: string, cwd: string): void {
     const rec = this.agents.get(id);
     if (!rec || rec.info.kind !== 'main') return;
-    const roomId = normalizeCwd(cwd);
+    const roomId = this.placeRoom(rec.info.provider, cwd);
+    if (rec.homeRoom !== undefined) {
+      // Descansando: só muda a sala a que volta.
+      if (roomId === rec.homeRoom) return;
+      this.ensureRoom(roomId, this.now());
+      rec.homeRoom = roomId;
+      return;
+    }
     const from = rec.info.roomId;
     if (roomId === from) return;
     const now = this.now();
     this.ensureRoom(roomId, now);
+    this.relocate(id, roomId);
+    this.dropEmptyRooms();
+    this.notice('arrive', id, 'info', tr('🚚 {0} foi para {1}', [rec.info.name, this.roomName(roomId)]), roomId);
+    this.markDirty();
+  }
+
+  /** Id da sala de produção de uma sessão (cwd normalizado, ou o que `roomOf` escolher). */
+  private placeRoom(provider: Provider | undefined, cwd: string): string {
+    return normalizeCwd(this.deps.roomOf?.(provider ?? 'claude', cwd) ?? cwd);
+  }
+
+  /** Muda o agente principal e os subagentes dele para a sala `roomId`. */
+  private relocate(id: string, roomId: string): void {
     const family = new Set([id]);
     for (let grew = true; grew; ) {
       grew = false;
@@ -413,8 +444,27 @@ export class Office {
       const r = this.agents.get(member);
       if (r) r.info.roomId = roomId;
     }
+  }
+
+  /** Manda para as áreas comuns (REST_ROOM_ID) o agente principal ocioso e a família dele; `homeRoom` guarda a volta. */
+  private sendToRest(id: string): void {
+    const rec = this.agents.get(id);
+    if (!rec || rec.homeRoom !== undefined) return;
+    rec.homeRoom = rec.info.roomId;
+    this.relocate(id, REST_ROOM_ID);
     this.dropEmptyRooms();
-    this.notice('arrive', id, 'info', tr('🚚 {0} foi para {1}', [rec.info.name, this.roomName(roomId)]), roomId);
+    this.markDirty();
+  }
+
+  /** Volta do descanso para a sala de produção (o agente voltou a trabalhar ou a precisar do usuário). */
+  private returnFromRest(id: string): void {
+    const rec = this.agents.get(id);
+    if (!rec || rec.homeRoom === undefined) return;
+    const home = rec.homeRoom;
+    delete rec.homeRoom;
+    this.ensureRoom(home, this.now());
+    this.relocate(id, home);
+    this.dropEmptyRooms();
     this.markDirty();
   }
 
@@ -458,6 +508,7 @@ export class Office {
     }
     if (reason) info.waitingFor = reason;
     else delete info.waitingFor;
+    if (status !== 'idle' && rec.homeRoom !== undefined) this.returnFromRest(id);
     const room = this.roomName(info.roomId);
 
     if (status === 'working' && (prev === 'idle' || prev === 'shell' || rec.turnStart === undefined)) rec.turnStart = startedAt;
@@ -1017,7 +1068,11 @@ export class Office {
       if (r.changed || r.feed.length || r.notices.length) this.markDirty();
     }
     let removed = false;
+    const restMs = this.deps.restIdleMs ?? 0;
     for (const [id, rec] of this.agents) {
+      if (restMs > 0 && rec.info.kind === 'main' && rec.removeAt === undefined && rec.homeRoom === undefined && rec.info.status === 'idle' && now - rec.info.statusSince >= restMs) {
+        this.sendToRest(id);
+      }
       if (rec.removeAt !== undefined && now >= rec.removeAt) {
         this.agents.delete(id);
         removed = true;

@@ -38,6 +38,7 @@ import { SpotRegistry } from './spots';
 import type { Step } from './steps';
 import { EXIT_RADIUS, NO_INTENT, stepFree, tileAt, VISITOR_LANYARD, type VisitorIntent } from './visitor';
 import { tr } from '../../../../shared/i18n';
+import { REST_ROOM_ID } from '../../../../shared/rest-room';
 
 /**
  * Efeito visual pontual pedido pela simulação ao render (drenado a cada frame): confete (shell
@@ -1223,6 +1224,7 @@ export class Sim {
     if (ch.gone) return false;
     if (ch.mode === 'leave') return this.planLeave(ch, now);
     if (ch.mode === 'deliver') return this.planDeliver(ch, now);
+    if (ch.roomId === REST_ROOM_ID && ch.mode === 'idle') return this.planRest(ch, now);
     const room = this.rooms.get(ch.roomId);
     if (!room || !room.present) return this.planLobby(ch, room);
     this.assignHome(ch);
@@ -1283,6 +1285,21 @@ export class Sim {
     if (ch.mode === 'idle') steps.push({ t: 'do', fn: () => (ch.nextOutingAt = this.now + idleSitMs(ch.rng, this.options().liveliness)) });
     void now;
     ch.queue.push(...steps);
+    return true;
+  }
+
+  /**
+   * Descansando (o servidor tirou o agente ocioso da sala de produção): sem mesa, ele circula pelas áreas comuns (copa,
+   * lounge, banheiros...) e fica sentado/parado entre um passeio e outro, até voltar a trabalhar.
+   */
+  private planRest(ch: Character, now: number): boolean {
+    if (!ch.nextOutingAt) ch.nextOutingAt = now + 1500 + ch.rng() * 3000;
+    if (now >= ch.nextOutingAt) {
+      const planned = this.planOuting(ch, now);
+      ch.nextOutingAt = now + idleSitMs(ch.rng, this.options().liveliness);
+      if (planned) return true;
+    }
+    ch.queue.push({ t: 'until', cond: () => this.now >= ch.nextOutingAt, minMs: 500, maxMs: 4000, dir: 'down' });
     return true;
   }
 
@@ -1764,7 +1781,7 @@ export class Sim {
 
   /** Ocioso há muito tempo (cochila na mesa, nem sempre aceita convite)? Na visita, nunca: o tempo não veio do mundo. */
   longIdle(ch: Character, now: number): boolean {
-    return !this.visit && isLongIdle(ch.info.status, ch.info.statusSince, now);
+    return !this.visit && ch.roomId !== REST_ROOM_ID && isLongIdle(ch.info.status, ch.info.statusSince, now);
   }
 
   /** Os personagens desenhados: os agentes e, na visita, o visitante (por último). */

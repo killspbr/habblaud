@@ -38,10 +38,6 @@ export interface OpenBotBridgeOptions {
   workingSince?: () => ReadonlyMap<string, number>;
   /** Rotinas e fila de cada agente (OpenBotDbStatus.agentLoad): viram linhas extras do boneco. */
   agentLoad?: () => ReadonlyMap<string, OpenBotAgentLoad>;
-  /** Início do turno mais recente de cada agente (OpenBotDbStatus.lastTurnAt): quem está parado há muito vai para a sala de descanso. */
-  lastTurnAt?: () => ReadonlyMap<string, number>;
-  /** Há quanto tempo sem turno um agente vai para a sala de descanso (ms; 0 desliga). Padrão: 7 dias. */
-  restAfterMs?: number;
   now?: () => number;
   /**
    * Todos os agentes do OpenBot lidos do banco local. Os que não têm Local scripts (fora de `client.listAgents()`) viram
@@ -79,11 +75,6 @@ export function extrasOf(load: OpenBotAgentLoad | undefined): AgentExtra[] {
   if (load.queued > 0) out.push({ label: tr('Fila'), value: load.queued === 1 ? tr('1 mensagem') : tr('{0} mensagens', [load.queued]) });
   return out;
 }
-
-/** Sem turno há mais que isto (7 dias), o agente do OpenBot vai para a sala de descanso. */
-export const REST_AFTER_MS = 7 * 24 * 3_600_000;
-/** Nome da pasta (= sala) de descanso, dentro da pasta OpenBot. */
-export const REST_ROOM = 'OpenBot - Descanso';
 
 type NativeState = 'working' | 'waiting' | 'idle';
 
@@ -134,8 +125,6 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   private readonly workingAgentIds?: () => ReadonlySet<string>;
   private readonly workingSince?: () => ReadonlyMap<string, number>;
   private readonly agentLoad?: () => ReadonlyMap<string, OpenBotAgentLoad>;
-  private readonly lastTurnAt?: () => ReadonlyMap<string, number>;
-  private readonly restAfterMs: number;
   private readonly clock: () => number;
   /** Pasta (sala) em que cada boneco está, para só mandar o evento de mudança quando ela muda. */
   private roomApplied = new Map<string, string>();
@@ -153,8 +142,6 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     this.workingAgentIds = opts.workingAgentIds;
     this.workingSince = opts.workingSince;
     this.agentLoad = opts.agentLoad;
-    this.lastTurnAt = opts.lastTurnAt;
-    this.restAfterMs = opts.restAfterMs ?? REST_AFTER_MS;
     this.clock = opts.now ?? Date.now;
     this.agentsRoot = opts.agentsRoot ?? defaultOpenBotAgentsRoot();
     this.client = opts.client;
@@ -183,16 +170,12 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   }
 
   /**
-   * Pasta (= sala) do boneco. Todo agente do OpenBot aparece como agente do OpenBot, qualquer que seja o provedor, na sala
-   * "OpenBot" (as salas de Claude, Codex etc. são só para demandas diretas delas). Quem não trabalha há `restAfterMs` vai
-   * para a sala de descanso, para a sala de produção mostrar só quem está sendo demandado. Sem dado do último turno
-   * (banco indisponível), fica na sala "OpenBot"; trabalhando agora, nunca descansa.
+   * Pasta (= sala) do boneco. Todo agente do OpenBot aparece como agente do OpenBot, na sala "OpenBot", qualquer que seja o
+   * provedor (as salas de Claude, Codex etc. são só para demandas diretas delas). Quem está ocioso há um tempo vai para as
+   * áreas comuns: isso é do Office (HABBLAUD_REST_IDLE_MIN), igual para todas as ferramentas.
    */
-  private cwdOf(openbotAgentId: string): string {
-    if (this.restAfterMs <= 0) return this.cwd;
-    if (this.workingAgentIds?.().has(openbotAgentId)) return this.cwd;
-    const last = this.lastTurnAt?.().get(openbotAgentId);
-    return last !== undefined && this.clock() - last > this.restAfterMs ? join(this.cwd, REST_ROOM) : this.cwd;
+  private cwdOf(_openbotAgentId: string): string {
+    return this.cwd;
   }
 
   private habblaudAgentId(openbotAgentId: string): string | undefined {
@@ -409,7 +392,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     }
   }
 
-  /** O boneco muda de sala quando o agente entra ou sai do descanso (evento `start` com a pasta nova). */
+  /** O boneco muda de sala quando a pasta do evento `start` muda. */
   private applyRoom(a: OpenBotLocalAgent): void {
     const cwd = this.cwdOf(a.id);
     if ((this.roomApplied.get(a.id) ?? cwd) !== cwd) {
