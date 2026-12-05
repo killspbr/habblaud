@@ -3,6 +3,7 @@
 // chama commit() (com throttle) para obter o snapshot novo, o feed e os avisos pendentes.
 import type {
   AccountInfo,
+  AgentExtra,
   Activity,
   AgentDetail,
   AgentInfo,
@@ -101,6 +102,8 @@ export interface TranscriptSummary {
   model?: string;
   gitBranch?: string;
   permissionMode?: string;
+  /** Linhas extras da fonte (AgentInfo.extras). */
+  extras?: AgentExtra[];
   /** Primeiro evento conhecido (subagentes: o início real, depois de ler o começo do arquivo). */
   firstAt?: number;
   lastAt?: number;
@@ -744,6 +747,7 @@ export class Office {
     set('stats', { ...t.stats });
     set('model', t.model);
     set('gitBranch', t.gitBranch);
+    set('extras', t.extras?.length ? t.extras.map((e) => ({ ...e })) : undefined);
     set('permissionMode', t.permissionMode);
     if (info.kind === 'sub' && t.firstAt !== undefined && t.firstAt < info.startedAt) {
       info.startedAt = t.firstAt;

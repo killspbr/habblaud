@@ -224,3 +224,57 @@ describe('consumo (tokens e custo)', () => {
     expect(u.day.costUsd).toBe(28);
   });
 });
+
+describe('rotinas e fila', () => {
+  function loadDb() {
+    const { path, db } = makeDb();
+    db.exec(`
+      create table projection_agent_routines (routine_id text, agent_id text, name text, instruction text, active integer);
+      create table projection_routine_triggers (trigger_id text, routine_id text, next_run_at text);
+      create table projection_deliveries (delivery_id text, recipient_agent_id text, status text, created_at text);
+    `);
+    const routine = (id: string, agent: string, name: string, active: number, nextMsFromNow?: number) => {
+      db.prepare('insert into projection_agent_routines values (?,?,?,?,?)').run(id, agent, name, 'INSTRUCAO-SECRETA', active);
+      if (nextMsFromNow !== undefined) db.prepare('insert into projection_routine_triggers values (?,?,?)').run(`t-${id}`, id, new Date(NOW + nextMsFromNow).toISOString());
+    };
+    const delivery = (id: string, agent: string, status: string, msAgo: number) =>
+      db.prepare('insert into projection_deliveries values (?,?,?,?)').run(id, agent, status, iso(msAgo));
+    return { path, db, routine, delivery };
+  }
+
+  it('conta rotinas ativas, acha a próxima e conta a fila (só o recente e não terminado)', async () => {
+    const { path, db, routine, delivery } = loadDb();
+    routine('r1', 'a1', 'Disparo de manhã', 1, 3_600_000);
+    routine('r2', 'a1', 'Relatório semanal', 1, 7_200_000);
+    routine('r3', 'a1', 'Pausada', 0, 60_000); // inativa: não é "próxima"
+    routine('r4', 'a1', 'Já passou', 1, -60_000); // execução marcada no passado: não é "próxima"
+    routine('r5', 'a2', 'Outra', 0);
+    delivery('d1', 'a1', 'running', 60_000);
+    delivery('d2', 'a1', 'queued', 120_000);
+    delivery('d3', 'a1', 'completed', 60_000);
+    delivery('d4', 'a1', 'running', OPENBOT_TURN_MAX_AGE_MS + 60_000); // resto de travamento
+    db.close();
+
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    const load = st.agentLoad();
+    expect(load.get('a1')).toEqual({ routinesActive: 3, routinesTotal: 4, next: { name: 'Disparo de manhã', at: NOW + 3_600_000 }, queued: 2 });
+    expect(load.get('a2')).toEqual({ routinesActive: 0, routinesTotal: 1, queued: 0 });
+    expect(JSON.stringify([...load])).not.toContain('SECRETA'); // nunca a instrução da rotina
+    st.stop();
+  });
+
+  it('esquema sem as tabelas de rotinas: sem linhas extras e o resto segue', async () => {
+    const { path, db } = makeDb();
+    db.prepare('insert into projection_agent_threads values (?,?)').run('t1', 'agent-a');
+    turn(db, '1', 't1', 'running', 1_000, false);
+    db.close();
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    expect(st.agentLoad().size).toBe(0);
+    expect(st.workingAgentIds().has('agent-a')).toBe(true);
+    st.stop();
+  });
+});

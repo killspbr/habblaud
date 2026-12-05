@@ -16,7 +16,7 @@
 //   end       a sessão fechou (o personagem vai embora)
 // O primeiro evento de uma sessão precisa do `cwd` (a pasta do projeto, que define a sala). Uma sessão sem eventos
 // por HABBLAUD_EXTERNAL_TTL minutos (padrão 30) sai sozinha: o script que a acompanhava pode ter morrido sem `end`.
-import type { Activity, ActivityKind, AgentStats, AgentStatus, SourceInfo } from '../../../shared/types';
+import type { Activity, ActivityKind, AgentExtra, AgentStats, AgentStatus, SourceInfo } from '../../../shared/types';
 import { describePrompt, describeTool, maskSecrets, truncate } from '../../../shared/activity';
 import { tr } from '../../../shared/i18n';
 import type { AccountsService } from '../../accounts/service';
@@ -47,6 +47,8 @@ export interface ExternalEvent {
   kind?: ActivityKind;
   /** activity: detalhe (comando, caminho...). */
   detail?: string;
+  /** Linhas extras do agente (AgentInfo.extras), de qualquer evento; `[]` apaga. Só interno (a rota HTTP não as aceita). */
+  extras?: AgentExtra[];
   /** prompt: quando o turno começou de verdade (epoch ms), se quem manda os eventos sabe; ausente ou no futuro = agora. Só interno (a rota HTTP não o aceita). */
   since?: number;
   /** activity: nome de ferramenta no formato do Claude Code (Bash, Read, Edit...), descrita a partir de `input`. */
@@ -115,6 +117,7 @@ interface SessionState {
   status: AgentStatus;
   title?: string;
   model?: string;
+  extras?: AgentExtra[];
   startedAt: number;
   lastAt: number;
   seq: number;
@@ -229,6 +232,7 @@ export class ExternalSource implements AgentSource, ExternalLive {
     }
     if (ev.title?.trim()) s.title = truncate(maskSecrets(ev.title), 120);
     if (ev.model?.trim()) s.model = ev.model.trim();
+    if (ev.extras) s.extras = ev.extras.length ? ev.extras : undefined;
 
     switch (ev.event) {
       case 'start':
@@ -261,7 +265,7 @@ export class ExternalSource implements AgentSource, ExternalLive {
         this.close(s);
         return { ok: true };
     }
-    office.applyTranscript(key, { title: s.title, model: s.model, tasks: [], stats: statsOf(s), lastAt: now });
+    office.applyTranscript(key, { title: s.title, model: s.model, extras: s.extras, tasks: [], stats: statsOf(s), lastAt: now });
     return { ok: true };
   }
 

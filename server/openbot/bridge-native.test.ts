@@ -9,7 +9,8 @@ import { AccountsService } from '../accounts/service';
 import { ExternalSource } from '../sources/external/source';
 import type { ExcludedSessionStatus } from '../sources/exclude-cwd';
 import { OpenBotLocalScriptsClient } from './local-scripts';
-import { OpenBotLocalBridge, nativeStateOf } from './bridge';
+import { OpenBotLocalBridge, extrasOf, nativeStateOf } from './bridge';
+import type { OpenBotAgentLoad } from './db-status';
 
 const DIRETOR_ID = 'agent-b468f5b0-e83f-4516-9d2c-1666ef83e9a0';
 const PROSPEC_ID = 'agent-7e2bca24-4d6d-400b-9373-6b48bceeefa4';
@@ -71,6 +72,7 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
     const external = new ExternalSource({ accounts, office, ttlMin: 30 });
     let working = new Set<string>();
     const since = new Map<string, number>();
+    const load = new Map<string, OpenBotAgentLoad>();
     const bridge = new OpenBotLocalBridge({
       client: new OpenBotLocalScriptsClient({ automationDir: dir }),
       external,
@@ -79,6 +81,7 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
       agentsRoot: ROOT,
       workingAgentIds: () => working,
       workingSince: () => since,
+      agentLoad: () => load,
     });
     const statusOf = (id: string) => office.list().find((a) => a.sessionId === id)?.status;
     const activityTexts = (id: string) => office.get(office.list().find((a) => a.sessionId === id)!.id)!.recent.map((r) => r.text);
@@ -95,6 +98,18 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
     expect(office.list().find((a) => a.sessionId === PROSPEC_ID)?.statusSince).toBe(turnStartedAt);
     expect(statusOf(DIRETOR_ID)).toBe('idle');
     expect(activityTexts(PROSPEC_ID).some((t) => t.includes('OpenBot'))).toBe(true);
+
+    // Rotinas e fila viram linhas extras do boneco, sem mudar o status nem criar atividade.
+    const prospec = () => office.list().find((a) => a.sessionId === PROSPEC_ID)!;
+    const feedBefore = activityTexts(PROSPEC_ID).length;
+    load.set(PROSPEC_ID, { routinesActive: 2, routinesTotal: 3, next: { name: 'Disparo', at: 1_800_000_000_000 }, queued: 1 });
+    await bridge.syncOnce();
+    expect(prospec().extras?.map((e) => e.label)).toEqual(['Rotinas', 'Próxima rotina', 'Fila']);
+    expect(prospec().status).toBe('working');
+    expect(activityTexts(PROSPEC_ID).length).toBe(feedBefore);
+    load.delete(PROSPEC_ID);
+    await bridge.syncOnce();
+    expect(prospec().extras).toBeUndefined();
     // É um status, não uma instrução: o feed não diz "Nova tarefa:".
     expect(activityTexts(PROSPEC_ID).some((t) => /Nova tarefa/.test(t))).toBe(false);
 
@@ -254,5 +269,18 @@ describe('OpenBotLocalBridge: status vindo da sessão nativa', () => {
     natives = [];
     await bridge.syncOnce();
     expect(statusOf(DIRETOR_ID)).toBe('idle');
+  });
+});
+
+describe('extrasOf', () => {
+  it('monta as linhas pelo que existe: nada, só pausadas, ativas com próxima e fila', () => {
+    expect(extrasOf(undefined)).toEqual([]);
+    expect(extrasOf({ routinesActive: 0, routinesTotal: 0, queued: 0 })).toEqual([]);
+    expect(extrasOf({ routinesActive: 0, routinesTotal: 4, queued: 0 })).toEqual([{ label: 'Rotinas', value: 'nenhuma ativa (4 pausadas)' }]);
+    expect(extrasOf({ routinesActive: 2, routinesTotal: 5, next: { name: 'X', at: 7 }, queued: 3 })).toEqual([
+      { label: 'Rotinas', value: '2 ativas de 5' },
+      { label: 'Próxima rotina', value: 'X', at: 7 },
+      { label: 'Fila', value: '3 mensagens' },
+    ]);
   });
 });

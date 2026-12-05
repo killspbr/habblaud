@@ -205,6 +205,8 @@ export interface AgentInfo {
   model?: string;
   gitBranch?: string;
   permissionMode?: string;
+  /** Linhas extras que a fonte do agente informa (ex.: rotinas e fila do OpenBot); a gaveta as mostra nas estatísticas. */
+  extras?: AgentExtra[];
   startedAt: number;
   lastEventAt: number;
   /** Quando o status mudou pela última vez (epoch ms). */
@@ -308,6 +310,15 @@ export interface SourceInfo {
   sessions: number;
   ok: boolean;
   error?: string;
+}
+
+/** Uma linha extra do agente: o rótulo, o texto e, se houver, uma hora (formatada no navegador). */
+export interface AgentExtra {
+  label: string;
+  /** Texto (ex.: "3 ativas de 5", o nome da próxima rotina). */
+  value: string;
+  /** Hora ligada à linha (epoch ms), mostrada depois do texto. */
+  at?: number;
 }
 
 /** Uma janela de limite de uso do plano (ex.: sessão de 5h, semana). */

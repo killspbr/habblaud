@@ -76,6 +76,18 @@ describe('ExternalSource', () => {
     expect(w.agent()?.statusSince).toBe(t0 - 5 * 60_000);
   });
 
+  it('extras: linhas do agente vêm de qualquer evento e [] apaga, sem mudar status nem criar atividade', () => {
+    const w = setup();
+    w.ev({ event: 'start', extras: [{ label: 'Rotinas', value: '2 ativas de 3' }, { label: 'Próxima rotina', value: 'Relatório', at: 1_800_000_060_000 }] });
+    expect(w.agent()?.status).toBe('idle');
+    expect(w.agent()?.extras).toEqual([{ label: 'Rotinas', value: '2 ativas de 3' }, { label: 'Próxima rotina', value: 'Relatório', at: 1_800_000_060_000 }]);
+    expect(w.agent()?.recent.length).toBe(0);
+    w.ev({ event: 'idle' }); // sem `extras`: continuam
+    expect(w.agent()?.extras?.length).toBe(2);
+    w.ev({ event: 'start', extras: [] });
+    expect(w.agent()?.extras).toBeUndefined();
+  });
+
   it('since no futuro ou inválido vale o agora', () => {
     const w = setup();
     const t0 = 1_800_000_000_000;

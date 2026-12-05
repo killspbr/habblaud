@@ -6,7 +6,7 @@
 //
 // Também lista os agentes (id, nome e provedor) para mostrar no escritório até os que não têm Local scripts.
 //
-// Privacidade: só lê ids de agente, nome, provedor e o status do turno; nunca o texto das mensagens nem as instruções. Abre o arquivo com readOnly e
+// Privacidade: só lê ids de agente, nome, provedor, o status do turno, contagens de rotinas e fila e o nome (título) da próxima rotina; nunca o texto das mensagens nem as instruções. Abre o arquivo com readOnly e
 // `query_only`, então não escreve nada nem faz checkpoint do WAL do OpenBot.
 import { join } from 'node:path';
 import { errMsg, log } from '../log';
@@ -115,6 +115,30 @@ export function summarizeUsage(rows: Array<Record<string, unknown>>, names: Read
   return { at, day: round(day), week: round(week), providers, topAgents };
 }
 
+/** Rotinas e fila de um agente do OpenBot (só contagens e o título da próxima rotina). */
+export interface OpenBotAgentLoad {
+  routinesActive: number;
+  routinesTotal: number;
+  /** Próxima rotina ativa (título e hora, epoch ms). */
+  next?: { name: string; at: number };
+  /** Mensagens na fila do agente (entregas ainda não terminadas). */
+  queued: number;
+}
+
+const ROUTINES_SQL = `
+  select agent_id, sum(active) as active, count(*) as total from projection_agent_routines group by agent_id`;
+// O título da rotina (não a instrução) e a hora da próxima execução; só rotinas ativas com execução marcada daqui para a frente.
+const NEXT_SQL = `
+  select r.agent_id as agent_id, r.name as name, t.next_run_at as at
+    from projection_agent_routines r join projection_routine_triggers t on t.routine_id = r.routine_id
+   where r.active = 1 and t.next_run_at >= ?
+   order by t.next_run_at`;
+// Entrega não terminada (na fila ou rodando) e recente: as velhas são resto de um travamento.
+const QUEUE_SQL = `
+  select recipient_agent_id as agent_id, count(*) as n from projection_deliveries
+   where status not in ('completed', 'failed', 'interrupted', 'cancelled') and created_at >= ?
+   group by recipient_agent_id`;
+
 /** Agente do OpenBot como o banco o conhece (só os campos seguros). */
 export interface OpenBotDbAgent {
   id: string;
@@ -141,6 +165,7 @@ export class OpenBotDbStatus {
   private working = new Set<string>();
   private workingSinceMap = new Map<string, number>();
   private agentList: OpenBotDbAgent[] = [];
+  private loadNow = new Map<string, OpenBotAgentLoad>();
   private usageNow: OpenBotUsage | undefined;
   private usageAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -170,6 +195,11 @@ export class OpenBotDbStatus {
   /** Todos os agentes do OpenBot (última leitura), com ou sem Local scripts. */
   agents(): readonly OpenBotDbAgent[] {
     return this.agentList;
+  }
+
+  /** Rotinas e fila por agente (última leitura, a cada 30 s); agentes sem nada ficam de fora. */
+  agentLoad(): ReadonlyMap<string, OpenBotAgentLoad> {
+    return this.loadNow;
   }
 
   /** Tokens e custo estimado dos agentes (últimas 24 h e 7 dias); undefined sem o banco ou sem a tabela de uso. */
@@ -250,6 +280,7 @@ export class OpenBotDbStatus {
     const now = this.now();
     if (this.usageAt && now - this.usageAt < OPENBOT_USAGE_EVERY_MS) return;
     this.usageAt = now;
+    this.refreshLoad(now);
     let next: OpenBotUsage | undefined;
     try {
       this.db ??= this.open!(this.path);
@@ -262,6 +293,33 @@ export class OpenBotDbStatus {
     const same = JSON.stringify(next && { ...next, at: 0 }) === JSON.stringify(this.usageNow && { ...this.usageNow, at: 0 });
     this.usageNow = next;
     if (!same) this.onUsage?.();
+  }
+
+  /** Rotinas e fila: independentes do resto; erro (esquema diferente) só esvazia este pedaço. */
+  private refreshLoad(now: number): void {
+    const load = new Map<string, OpenBotAgentLoad>();
+    const of = (id: string): OpenBotAgentLoad => {
+      let l = load.get(id);
+      if (!l) load.set(id, (l = { routinesActive: 0, routinesTotal: 0, queued: 0 }));
+      return l;
+    };
+    try {
+      this.db ??= this.open!(this.path);
+      for (const r of this.db.prepare(ROUTINES_SQL).all()) {
+        const l = of(String(r.agent_id));
+        l.routinesActive = num(r.active);
+        l.routinesTotal = num(r.total);
+      }
+      for (const r of this.db.prepare(NEXT_SQL).all(new Date(now).toISOString())) {
+        const l = of(String(r.agent_id));
+        const at = typeof r.at === 'string' ? Date.parse(r.at) : Number.NaN;
+        if (!l.next && Number.isFinite(at) && typeof r.name === 'string' && r.name.trim()) l.next = { name: r.name.trim().slice(0, 80), at };
+      }
+      for (const r of this.db.prepare(QUEUE_SQL).all(new Date(now - OPENBOT_TURN_MAX_AGE_MS).toISOString())) of(String(r.agent_id)).queued = num(r.n);
+    } catch {
+      load.clear();
+    }
+    this.loadNow = load;
   }
 
   private closeDb(): void {

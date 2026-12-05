@@ -4000,4 +4000,12 @@ export const ES: Readonly<Record<string, string>> = {
   "Últimos 7 dias": "Últimos 7 días",
   "Custo estimado a preço de API, como o OpenBot registra: não é a cobrança da assinatura.": "Costo estimado a precio de API, como lo registra OpenBot: no es el cobro de la suscripción.",
   "Provedores que não informam custo ficam de fora da soma em dólares (“sem preço”), mas os tokens contam.": "Los proveedores que no informan el costo quedan fuera de la suma en dólares (“sin precio”), pero sus tokens cuentan.",
+  // server/openbot/bridge.ts (rotinas e fila)
+  "Rotinas": "Rutinas",
+  "Próxima rotina": "Próxima rutina",
+  "Fila": "Cola",
+  "{0} ativas de {1}": "{0} activas de {1}",
+  "nenhuma ativa ({0} pausadas)": "ninguna activa ({0} en pausa)",
+  "1 mensagem": "1 mensaje",
+  "{0} mensagens": "{0} mensajes",
 };

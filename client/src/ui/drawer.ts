@@ -413,6 +413,11 @@ class AgentView {
       ['compactions', tr('Compactações')],
       ['model', tr('Modelo')],
       ['branch', 'Branch'],
+      // Linhas extras que a fonte do agente informa (ex.: rotinas e fila do OpenBot); rótulo e texto vêm de AgentInfo.extras.
+      ['x0', ''],
+      ['x1', ''],
+      ['x2', ''],
+      ['x3', ''],
       ['perm', tr('Permissões')],
       ['session', tr('Sessão'), h('span', { class: 'ui-copy-row' }, this.sessionValue, this.favStar, copyButton(() => this.last?.sessionId ?? '', tr('Copiar id da sessão')))],
       ['start', tr('Início')],
@@ -792,6 +797,11 @@ class AgentView {
     st.set('compactions', compactionsValue(s.compactions));
     st.set('model', prettyModel(a.model));
     st.set('branch', a.gitBranch ?? null);
+    EXTRA_KEYS.forEach((k, i) => {
+      const e = a.extras?.[i];
+      if (e) st.label(k, e.label);
+      st.set(k, e ? (e.at !== undefined ? `${e.value} · ${formatDateTime(e.at)}` : e.value) : null);
+    });
     // Codex: a política de aprovação (quando o servidor a manda) no lugar do modo de permissão do Claude Code.
     st.label('perm', codex ? tr('Aprovações') : tr('Permissões'));
     st.set('perm', a.kind !== 'main' ? null : codex ? (a.permissionMode ? codexApprovalLabel(a.permissionMode) : null) : permissionLabel(a.permissionMode));
@@ -805,7 +815,9 @@ class AgentView {
   }
 }
 
-type StatKey = 'tools' | 'tokensIn' | 'tokensOut' | 'cost' | 'lines' | 'subs' | 'compactions' | 'model' | 'branch' | 'perm' | 'session' | 'start' | 'duration' | 'bg';
+const EXTRA_KEYS = ['x0', 'x1', 'x2', 'x3'] as const;
+
+type StatKey = 'x0' | 'x1' | 'x2' | 'x3' | 'tools' | 'tokensIn' | 'tokensOut' | 'cost' | 'lines' | 'subs' | 'compactions' | 'model' | 'branch' | 'perm' | 'session' | 'start' | 'duration' | 'bg';
 
 /** Lista chave/valor de linhas fixas: cada linha é criada uma vez e só tem o texto/visibilidade atualizados. */
 class KvList<K extends string> {

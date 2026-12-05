@@ -1,10 +1,10 @@
 import { dirname, join } from 'node:path';
-import type { AgentInfo, AskQuestion, PermissionAnswer } from '../../shared/types';
+import type { AgentExtra, AgentInfo, AskQuestion, PermissionAnswer } from '../../shared/types';
 import { tr } from '../../shared/i18n';
 import type { PermissionRegistry, OpenBotSink } from '../permissions/registry';
 import type { ExternalLive } from '../sources/external/source';
 import { isCwdUnderPrefixes, type ExcludedSessionStatus } from '../sources/exclude-cwd';
-import type { OpenBotDbAgent } from './db-status';
+import type { OpenBotAgentLoad, OpenBotDbAgent } from './db-status';
 import {
   defaultOpenBotAgentsRoot,
   OpenBotLocalScriptsClient,
@@ -36,6 +36,8 @@ export interface OpenBotBridgeOptions {
   workingAgentIds?: () => ReadonlySet<string>;
   /** Início real do turno de cada agente trabalhando (OpenBotDbStatus.workingSince): o tempo "há X min" do boneco parte dele. */
   workingSince?: () => ReadonlyMap<string, number>;
+  /** Rotinas e fila de cada agente (OpenBotDbStatus.agentLoad): viram linhas extras do boneco. */
+  agentLoad?: () => ReadonlyMap<string, OpenBotAgentLoad>;
   /**
    * Todos os agentes do OpenBot lidos do banco local. Os que não têm Local scripts (fora de `client.listAgents()`) viram
    * bonecos SÓ DE VISUALIZAÇÃO: mostram o status, mas não recebem mensagem nem aprovação pelo Habblaud.
@@ -56,6 +58,21 @@ const PROVIDER_LABEL: Record<string, string> = {
 export function providerLabel(provider: string | undefined): string {
   if (!provider) return 'OpenBot';
   return PROVIDER_LABEL[provider.toLowerCase()] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
+}
+
+/** Linhas extras do boneco a partir das rotinas e da fila do agente (vazio = nada a mostrar). */
+export function extrasOf(load: OpenBotAgentLoad | undefined): AgentExtra[] {
+  if (!load) return [];
+  const out: AgentExtra[] = [];
+  if (load.routinesTotal > 0) {
+    out.push({
+      label: tr('Rotinas'),
+      value: load.routinesActive > 0 ? tr('{0} ativas de {1}', [load.routinesActive, load.routinesTotal]) : tr('nenhuma ativa ({0} pausadas)', [load.routinesTotal]),
+    });
+  }
+  if (load.next) out.push({ label: tr('Próxima rotina'), value: load.next.name, at: load.next.at });
+  if (load.queued > 0) out.push({ label: tr('Fila'), value: load.queued === 1 ? tr('1 mensagem') : tr('{0} mensagens', [load.queued]) });
+  return out;
 }
 
 type NativeState = 'working' | 'waiting' | 'idle';
@@ -106,6 +123,9 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   private readonly agentsRoot: string;
   private readonly workingAgentIds?: () => ReadonlySet<string>;
   private readonly workingSince?: () => ReadonlyMap<string, number>;
+  private readonly agentLoad?: () => ReadonlyMap<string, OpenBotAgentLoad>;
+  /** Última lista de linhas extras enviada por agente (só reenvia quando muda). */
+  private extrasApplied = new Map<string, string>();
   private readonly dbAgents?: () => readonly OpenBotDbAgent[];
   /** Agentes sem Local scripts, mostrados só para visualização (openbotAgentId -> agente do banco). */
   private viewOnly = new Map<string, OpenBotDbAgent>();
@@ -117,6 +137,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     this.nativeStatuses = opts.nativeStatuses;
     this.workingAgentIds = opts.workingAgentIds;
     this.workingSince = opts.workingSince;
+    this.agentLoad = opts.agentLoad;
     this.agentsRoot = opts.agentsRoot ?? defaultOpenBotAgentsRoot();
     this.client = opts.client;
     this.external = opts.external;
@@ -336,6 +357,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
    * nativa viva o agente está ocioso: volta a `idle` o que estava trabalhando.
    */
   private applyNative(a: OpenBotLocalAgent, natives: readonly ExcludedSessionStatus[]): void {
+    this.applyExtras(a);
     if (!this.nativeStatuses && !this.workingAgentIds) return;
     const dir = join(this.agentsRoot, a.id);
     const mine = natives.filter((s) => isCwdUnderPrefixes(s.cwd, [dir]));
@@ -353,6 +375,16 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     } else {
       this.external.applyEvent({ ...base, event: 'idle' });
     }
+  }
+
+  /** Rotinas e fila do agente como linhas extras do boneco; evento `start` (não muda status nem cria atividade), só quando mudam. */
+  private applyExtras(a: OpenBotLocalAgent): void {
+    if (!this.agentLoad) return;
+    const extras = extrasOf(this.agentLoad().get(a.id));
+    const key = JSON.stringify(extras);
+    if ((this.extrasApplied.get(a.id) ?? '[]') === key) return;
+    this.extrasApplied.set(a.id, key);
+    this.external.applyEvent({ tool: 'openbot', toolLabel: 'OpenBot', session: a.id, event: 'start', title: a.name, extras });
   }
 
   private registerApproval(key: string, habblaudAgentId: string, ap: OpenBotPendingApproval): boolean {

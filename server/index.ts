@@ -394,6 +394,7 @@ const openbotRuntime =
     ? new OpenBotLocalBridge({
         workingAgentIds: openbotDb ? () => openbotDb.workingAgentIds() : undefined,
         workingSince: openbotDb ? () => openbotDb.workingSince() : undefined,
+        agentLoad: openbotDb ? () => openbotDb.agentLoad() : undefined,
         dbAgents: openbotDb ? () => openbotDb.agents() : undefined,
         client: new OpenBotLocalScriptsClient(),
         external,
