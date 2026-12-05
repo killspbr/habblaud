@@ -54,6 +54,15 @@ npm run build
 powershell -ExecutionPolicy Bypass -File scripts\windows-autostart.ps1 -Action install   # ou status / uninstall
 ```
 
+Para atualizar com o upstream (merge, `npm install` se o lock mudou, build e reinício da tarefa), use o script abaixo. Em conflito ele cancela
+o merge e a pasta volta como estava; o `git push` continua sendo seu.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scriptswindows-update.ps1 -Check     # só mostra o que há de novo no upstream
+powershell -ExecutionPolicy Bypass -File scriptswindows-update.ps1            # merge + build + reinício
+powershell -ExecutionPolicy Bypass -File scriptswindows-update.ps1 -NoMerge   # só build + reinício, depois de mudar o código
+```
+
 Não defina `HABBLAUD_OPENBOT_EXCLUDE_CWDS` nem `HABBLAUD_CODEX_EXCLUDE_CWDS` ao usar o launcher: a exclusão é automática
 e precisa esconder só o que o OpenBot espelha.
 

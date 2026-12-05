@@ -12,6 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Script de atualização do fork (`scripts/windows-update.ps1`).** Busca o upstream, faz o merge, roda `npm install` só se o `package-lock.json` mudou, faz o build e reinicia a tarefa agendada, confirmando que a porta 4748 voltou. `-Check` só mostra o que há de novo; `-NoMerge` só refaz o build e o reinício. Recusa árvore com mudanças não commitadas e, em conflito, cancela o merge e lista os arquivos. Não envia nada ao GitHub.
+
 - **Cartão de consumo do OpenBot na barra superior.** Mostra o custo estimado em dólares e os tokens das últimas 24 h (e o custo dos 7 dias); a dica detalha por provedor (Antigravity, Codex, Claude, OpenCode, Hermes, Devin) e lista os 5 agentes que mais gastaram. Lê só os números de `agent_usage_records` no banco local do OpenBot (somente leitura, sem gastar token, a cada 30 s; nunca modelo, preço-base nem texto). O custo é a estimativa a preço de API que o OpenBot grava, não a cobrança da assinatura; provedores que não informam custo aparecem como "sem preço" e nunca viram US$ 0. Some sem o banco ou sem consumo na semana, e no celular (barra estreita).
 
 - **O boneco de cada agente do OpenBot mostra quando ele está trabalhando, sem gastar token.** O servidor lê o turno em andamento no banco local do OpenBot (`%APPDATA%\OpenBot\openbot.db`, só leitura, só ids e status, nunca o texto das mensagens), então vale para qualquer provedor (Codex, Claude, Antigravity, OpenCode). Precisa de Node com `node:sqlite`; `HABBLAUD_OPENBOT_DB=off` desliga e `HABBLAUD_OPENBOT_DB=<caminho>` aponta outro arquivo.
