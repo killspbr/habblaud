@@ -4,6 +4,8 @@ O Habblaud mostra no escritório os agentes do OpenBot ao lado do Claude Code, d
 mesma página (porta 4748 neste fork). Cada agente do OpenBot aparece **uma vez só**: um agente que roda com Claude ou
 Codex aparece como o agente do OpenBot, nunca como um segundo boneco.
 
+**Salas.** Os agentes do OpenBot ficam na sala "OpenBot", qualquer que seja o provedor que estejam usando (Hermes, Devin, Claude, Codex...). As salas de Claude, Codex, Devin etc. são só para demandas feitas direto a essas ferramentas. Agentes sem turno há mais de 7 dias vão para a sala "OpenBot - Descanso" (a sala de produção mostra só quem está sendo demandado) e voltam para "OpenBot" quando trabalham.
+
 Tudo é local (loopback) e não gasta token: nenhuma pergunta é feita a um modelo para saber o que está acontecendo.
 
 ## O que aparece
@@ -72,7 +74,7 @@ e precisa esconder só o que o OpenBot espelha.
 | --- | --- |
 | `HABBLAUD_OPENBOT_DB` | caminho de outro `openbot.db`; `0` ou `off` desliga o banco (status e consumo) |
 | `HABBLAUD_OPENBOT_AGENTS_DIR` | pasta raiz dos agentes (padrão `~\OpenBot\Agents`) |
-| `HABBLAUD_OPENBOT_ROOMS` | `single` junta todos os agentes numa sala "OpenBot" só; o padrão é uma sala por provedor ("OpenBot - Antigravity"...) |
+| `HABBLAUD_OPENBOT_REST_AFTER_H` | horas sem turno para o agente do OpenBot ir para a sala "OpenBot - Descanso" (padrão 168 = 7 dias; `0` desliga) |
 | `HABBLAUD_OPENBOT_EXCLUDE_CWDS` | lista (`;`) que **manda no lugar** da exclusão automática; o launcher a remove |
 | `HABBLAUD_EXTERNAL` | fonte de agentes externos, ligada por padrão; `0` desliga e o OpenBot deixa de aparecer |
 

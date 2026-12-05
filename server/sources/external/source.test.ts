@@ -88,6 +88,21 @@ describe('ExternalSource', () => {
     expect(w.agent()?.extras).toBeUndefined();
   });
 
+  it('cwd diferente num evento seguinte muda o personagem de sala (e a antiga some se ficou vazia)', () => {
+    const w = setup();
+    w.ev({ event: 'start' });
+    const id = w.agent()!.id;
+    const from = w.agent()!.roomId;
+    w.ev({ event: 'start', cwd: '/projetos/outra' });
+    expect(w.agent()!.id).toBe(id);
+    expect(w.agent()!.roomId).not.toBe(from);
+    expect(w.office.list().length).toBe(1);
+    // O mesmo cwd de novo não mexe em nada.
+    const now = w.agent()!.roomId;
+    w.ev({ event: 'idle', cwd: '/projetos/outra' });
+    expect(w.agent()!.roomId).toBe(now);
+  });
+
   it('since no futuro ou inválido vale o agora', () => {
     const w = setup();
     const t0 = 1_800_000_000_000;

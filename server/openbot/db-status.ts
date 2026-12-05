@@ -125,6 +125,16 @@ export interface OpenBotAgentLoad {
   queued: number;
 }
 
+// Início do turno mais recente de cada agente (só a data): quem não trabalha há muito tempo vai para a sala de descanso.
+const LAST_TURN_SQL = `
+  select agent_id, max(started_at) as last from (
+    select t.agent_id as agent_id, r.started_at as started_at
+      from projection_agent_threads t join projection_turns r on r.thread_id = t.thread_id
+    union all
+    select a.agent_id, r.started_at
+      from projection_agents a join projection_turns r on r.thread_id = a.thread_id
+  ) group by agent_id`;
+
 const ROUTINES_SQL = `
   select agent_id, sum(active) as active, count(*) as total from projection_agent_routines group by agent_id`;
 // O título da rotina (não a instrução) e a hora da próxima execução; só rotinas ativas com execução marcada daqui para a frente.
@@ -166,6 +176,7 @@ export class OpenBotDbStatus {
   private workingSinceMap = new Map<string, number>();
   private agentList: OpenBotDbAgent[] = [];
   private loadNow = new Map<string, OpenBotAgentLoad>();
+  private lastTurnMap = new Map<string, number>();
   private usageNow: OpenBotUsage | undefined;
   private usageAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -195,6 +206,11 @@ export class OpenBotDbStatus {
   /** Todos os agentes do OpenBot (última leitura), com ou sem Local scripts. */
   agents(): readonly OpenBotDbAgent[] {
     return this.agentList;
+  }
+
+  /** Início do turno mais recente de cada agente (epoch ms; última leitura, a cada 30 s). Agente sem turno não consta. */
+  lastTurnAt(): ReadonlyMap<string, number> {
+    return this.lastTurnMap;
   }
 
   /** Rotinas e fila por agente (última leitura, a cada 30 s); agentes sem nada ficam de fora. */
@@ -320,6 +336,17 @@ export class OpenBotDbStatus {
       load.clear();
     }
     this.loadNow = load;
+    try {
+      this.db ??= this.open!(this.path);
+      this.lastTurnMap = new Map(
+        this.db.prepare(LAST_TURN_SQL).all().flatMap((r): Array<[string, number]> => {
+          const at = typeof r.last === 'string' ? Date.parse(r.last) : Number.NaN;
+          return Number.isFinite(at) ? [[String(r.agent_id), at]] : [];
+        }),
+      );
+    } catch {
+      this.lastTurnMap = new Map();
+    }
   }
 
   private closeDb(): void {

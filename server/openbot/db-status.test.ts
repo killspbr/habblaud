@@ -265,6 +265,25 @@ describe('rotinas e fila', () => {
     st.stop();
   });
 
+  it('guarda o início do turno mais recente de cada agente (qualquer status), pelas duas ligações de thread', async () => {
+    const { path, db } = makeDb();
+    const link = db.prepare('insert into projection_agent_threads values (?,?)');
+    link.run('t-a', 'agent-a');
+    db.prepare('insert into projection_agents (agent_id, thread_id) values (?,?)').run('agent-b', 't-b');
+    turn(db, '1', 't-a', 'completed', 5 * 86_400_000, true);
+    turn(db, '2', 't-a', 'completed', 2 * 86_400_000, true); // o mais recente do agent-a
+    turn(db, '3', 't-b', 'interrupted', 9 * 86_400_000, true);
+    turn(db, '4', 't-sem-dono', 'completed', 1_000, true); // thread sem agente: ignorada
+    db.close();
+    const st = new OpenBotDbStatus(path, { now: () => NOW });
+    await st.load();
+    st.refresh();
+    expect(st.lastTurnAt().get('agent-a')).toBe(NOW - 2 * 86_400_000);
+    expect(st.lastTurnAt().get('agent-b')).toBe(NOW - 9 * 86_400_000);
+    expect(st.lastTurnAt().size).toBe(2);
+    st.stop();
+  });
+
   it('esquema sem as tabelas de rotinas: sem linhas extras e o resto segue', async () => {
     const { path, db } = makeDb();
     db.prepare('insert into projection_agent_threads values (?,?)').run('t1', 'agent-a');

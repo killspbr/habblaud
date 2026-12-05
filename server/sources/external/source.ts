@@ -14,7 +14,8 @@
 //   waiting   precisa de você (`text` = o motivo): levanta a mão
 //   idle      terminou o turno
 //   end       a sessão fechou (o personagem vai embora)
-// O primeiro evento de uma sessão precisa do `cwd` (a pasta do projeto, que define a sala). Uma sessão sem eventos
+// O primeiro evento de uma sessão precisa do `cwd` (a pasta do projeto, que define a sala); um `cwd` diferente num evento
+// seguinte muda o personagem de sala. Uma sessão sem eventos
 // por HABBLAUD_EXTERNAL_TTL minutos (padrão 30) sai sozinha: o script que a acompanhava pode ter morrido sem `end`.
 import type { Activity, ActivityKind, AgentExtra, AgentStats, AgentStatus, SourceInfo } from '../../../shared/types';
 import { describePrompt, describeTool, maskSecrets, truncate } from '../../../shared/activity';
@@ -214,6 +215,11 @@ export class ExternalSource implements AgentSource, ExternalLive {
     }
     s.lastAt = now;
     const office = this.opts.office;
+    // Pasta nova num evento de sessão que já existe: o personagem muda de sala (ex.: agente do OpenBot que sai do descanso).
+    if (ev.cwd && ev.cwd !== s.cwd && office.has(key)) {
+      s.cwd = ev.cwd;
+      office.moveMain(key, ev.cwd);
+    }
     if (!office.has(key)) {
       if (ev.event === 'end') {
         this.sessions.delete(key);
