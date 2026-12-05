@@ -31,6 +31,8 @@ export interface OpenBotBridgeOptions {
   nativeStatuses?: () => ExcludedSessionStatus[];
   /** Raiz das pastas dos agentes (`<raiz>/<agent-id>`), para ligar a sessão nativa ao agente; padrão `~/OpenBot/Agents`. */
   agentsRoot?: string;
+  /** Ids de agente do OpenBot com um turno em andamento (lido do banco local, db-status.ts); vale para qualquer provedor. */
+  workingAgentIds?: () => ReadonlySet<string>;
 }
 
 type NativeState = 'working' | 'waiting' | 'idle';
@@ -79,9 +81,11 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   private nativeApplied = new Map<string, NativeState>();
   private readonly nativeStatuses?: () => ExcludedSessionStatus[];
   private readonly agentsRoot: string;
+  private readonly workingAgentIds?: () => ReadonlySet<string>;
 
   constructor(opts: OpenBotBridgeOptions) {
     this.nativeStatuses = opts.nativeStatuses;
+    this.workingAgentIds = opts.workingAgentIds;
     this.agentsRoot = opts.agentsRoot ?? defaultOpenBotAgentsRoot();
     this.client = opts.client;
     this.external = opts.external;
@@ -279,10 +283,12 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
    * nativa viva o agente está ocioso: volta a `idle` o que estava trabalhando.
    */
   private applyNative(a: OpenBotLocalAgent, natives: readonly ExcludedSessionStatus[]): void {
-    if (!this.nativeStatuses) return;
+    if (!this.nativeStatuses && !this.workingAgentIds) return;
     const dir = join(this.agentsRoot, a.id);
     const mine = natives.filter((s) => isCwdUnderPrefixes(s.cwd, [dir]));
-    const next = nativeStateOf(mine);
+    let next = nativeStateOf(mine);
+    // Turno em andamento no banco do OpenBot (qualquer provedor). Esperando (da sessão nativa) continua valendo mais.
+    if (next.state === 'idle' && this.workingAgentIds?.().has(a.id)) next = { state: 'working', label: 'OpenBot' };
     if (next.state === (this.nativeApplied.get(a.id) ?? 'idle')) return;
     this.nativeApplied.set(a.id, next.state);
     const base = { tool: 'openbot', toolLabel: 'OpenBot', session: a.id, title: a.name } as const;

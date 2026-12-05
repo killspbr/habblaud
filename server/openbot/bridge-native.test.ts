@@ -50,6 +50,57 @@ describe('nativeStateOf', () => {
   });
 });
 
+describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer provedor)', () => {
+  it('põe o boneco para trabalhar sem sessão nativa e o devolve a ocioso quando o turno acaba', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openbot-auto-'));
+    temps.push(dir);
+    const srv = createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/v1/agents') res.end(JSON.stringify([{ id: DIRETOR_ID, name: 'Diretor Geral' }, { id: PROSPEC_ID, name: 'Gerente de Prospecção' }]));
+      else res.end(JSON.stringify({ prompts: [], approvals: [], browserTakeovers: [] }));
+    });
+    servers.push(srv);
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('bad address');
+    writeFileSync(join(dir, 'url'), `http://127.0.0.1:${addr.port}`);
+    writeFileSync(join(dir, 'token'), 'tok');
+
+    const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
+    const accounts = new AccountsService({ dirs: [], home: dir, env: {}, onChange: () => {} });
+    const external = new ExternalSource({ accounts, office, ttlMin: 30 });
+    let working = new Set<string>();
+    const bridge = new OpenBotLocalBridge({
+      client: new OpenBotLocalScriptsClient({ automationDir: dir }),
+      external,
+      office,
+      cwd: dir,
+      agentsRoot: ROOT,
+      workingAgentIds: () => working,
+    });
+    const statusOf = (id: string) => office.list().find((a) => a.sessionId === id)?.status;
+    const activityTexts = (id: string) => office.get(office.list().find((a) => a.sessionId === id)!.id)!.recent.map((r) => r.text);
+
+    await bridge.syncOnce();
+    expect(statusOf(PROSPEC_ID)).toBe('idle');
+
+    working = new Set([PROSPEC_ID, 'agent-sem-espelho']);
+    await bridge.syncOnce();
+    expect(statusOf(PROSPEC_ID)).toBe('working');
+    expect(statusOf(DIRETOR_ID)).toBe('idle');
+    expect(activityTexts(PROSPEC_ID).some((t) => t.includes('OpenBot'))).toBe(true);
+
+    const n = activityTexts(PROSPEC_ID).length;
+    await bridge.syncOnce();
+    await bridge.syncOnce();
+    expect(activityTexts(PROSPEC_ID).length).toBe(n); // sem evento repetido
+
+    working = new Set();
+    await bridge.syncOnce();
+    expect(statusOf(PROSPEC_ID)).toBe('idle');
+  });
+});
+
 describe('OpenBotLocalBridge: status vindo da sessão nativa', () => {
   it('mostra working/idle conforme a sessão da pasta do agente, só do agente certo, sem repetir eventos', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'openbot-auto-'));

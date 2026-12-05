@@ -3,6 +3,7 @@
 //   npm run dev    -> tsx server/index.ts --dev (Vite em middleware mode, HMR no mesmo servidor)
 //   npm run demo   -> idem, com --demo (simulador ligado, como HABBLAUD_DEMO=1)
 //   npm start      -> node dist/server/index.js (serve dist/client)
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { codexDirsRefused, isDefaultDir } from './accounts/detect';
@@ -47,6 +48,7 @@ import { CodexSource } from './sources/codex/source';
 import { OpenCodeSource } from './sources/opencode/source';
 import { ExternalSource } from './sources/external/source';
 import { OpenBotLocalBridge } from './openbot/bridge';
+import { OpenBotDbStatus, openbotDbPath } from './openbot/db-status';
 import { OpenBotLocalScriptsClient, openbotMirroredAgentDirs, readAutomationCreds } from './openbot/local-scripts';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
@@ -368,9 +370,15 @@ const dictation = config.messages
 // Anexos das mensagens (imagens e arquivos colados ou arrastados na caixa): gravados no computador da sessão, em
 // ~/.habblaud/attachments/, e a mensagem leva os caminhos. No Node o servidor grava; no Docker, o auxiliar do host.
 const messageFiles = config.messages && (!config.inDocker || deliveryFiles) ? new AttachmentStore() : undefined;
+// Status de trabalho de TODOS os agentes do OpenBot (qualquer provedor), lido do banco local dele em modo somente leitura,
+// sem gastar token. HABBLAUD_OPENBOT_DB=off desliga; sem node:sqlite, o recurso se desliga sozinho.
+const openbotDbPathResolved = external && !config.inDocker ? openbotDbPath() : undefined;
+const openbotDb = openbotDbPathResolved && existsSync(openbotDbPathResolved) ? new OpenBotDbStatus(openbotDbPathResolved) : undefined;
+void openbotDb?.start();
 const openbotRuntime =
   external && !config.inDocker
     ? new OpenBotLocalBridge({
+        workingAgentIds: openbotDb ? () => openbotDb.workingAgentIds() : undefined,
         client: new OpenBotLocalScriptsClient(),
         external,
         office,
@@ -721,6 +729,7 @@ function shutdown(signal: string): void {
   codexAppServer?.stop();
   permissions?.stop();
   openbotRuntime?.stop();
+  openbotDb?.stop();
   messages?.stop();
   ptys?.stopAll();
   updates.stop();

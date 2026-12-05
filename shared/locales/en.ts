@@ -752,6 +752,8 @@ export const EN: Readonly<Record<string, string>> = {
   "Respondido no Habblaud (OpenBot)": "Answered in Habblaud (OpenBot)",
   "Aprovado no Habblaud (OpenBot)": "Approved in Habblaud (OpenBot)",
   "Recusado no Habblaud (OpenBot)": "Declined in Habblaud (OpenBot)",
+  "OpenBot: sem node:sqlite neste Node, o status de trabalho dos agentes vem só das sessões nativas ({0})": "OpenBot: no node:sqlite in this Node, agent work status comes only from native sessions ({0})",
+  "OpenBot: não consegui ler o status no banco local ({0})": "OpenBot: couldn't read the status from the local database ({0})",
   "Anexos não são suportados para agentes do OpenBot.": "Attachments are not supported for OpenBot agents.",
   "Aguardando o próximo prompt": "Waiting for the next prompt",
   "Tudo concluído": "All done",
