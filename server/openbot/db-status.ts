@@ -33,12 +33,17 @@ export function openbotDbPath(env: NodeJS.ProcessEnv = process.env): string | un
   return env.APPDATA ? join(env.APPDATA, 'OpenBot', 'openbot.db') : undefined;
 }
 
+// Agente trabalhando = turno running, sem fim e recente, ligado a ele pela thread; `since` = o início do turno mais antigo.
 const WORKING_SQL = `
-  select agent_id from projection_agent_threads
-   where thread_id in (select thread_id from projection_turns where status = 'running' and completed_at is null and started_at >= ?)
-  union
-  select agent_id from projection_agents
-   where thread_id in (select thread_id from projection_turns where status = 'running' and completed_at is null and started_at >= ?)`;
+  select agent_id, min(started_at) as since from (
+    select t.agent_id as agent_id, r.started_at as started_at
+      from projection_agent_threads t join projection_turns r on r.thread_id = t.thread_id
+     where r.status = 'running' and r.completed_at is null and r.started_at >= ?
+    union all
+    select a.agent_id, r.started_at
+      from projection_agents a join projection_turns r on r.thread_id = a.thread_id
+     where r.status = 'running' and r.completed_at is null and r.started_at >= ?
+  ) group by agent_id`;
 
 const AGENTS_SQL = `
   select agent_id as id, json_extract(agent_json, '$.name') as name, json_extract(agent_json, '$.provider') as provider
@@ -134,6 +139,7 @@ export class OpenBotDbStatus {
   private open: SqliteOpen | undefined;
   private db: SqliteLike | undefined;
   private working = new Set<string>();
+  private workingSinceMap = new Map<string, number>();
   private agentList: OpenBotDbAgent[] = [];
   private usageNow: OpenBotUsage | undefined;
   private usageAt = 0;
@@ -154,6 +160,11 @@ export class OpenBotDbStatus {
   /** Agentes do OpenBot com um turno em andamento (última leitura). */
   workingAgentIds(): ReadonlySet<string> {
     return this.working;
+  }
+
+  /** Quando começou o turno em andamento de cada agente trabalhando (epoch ms; só os que têm hora válida). */
+  workingSince(): ReadonlyMap<string, number> {
+    return this.workingSinceMap;
   }
 
   /** Todos os agentes do OpenBot (última leitura), com ou sem Local scripts. */
@@ -204,8 +215,15 @@ export class OpenBotDbStatus {
       const cutoff = new Date(this.now() - OPENBOT_TURN_MAX_AGE_MS).toISOString();
       const rows = this.db.prepare(WORKING_SQL).all(cutoff, cutoff);
       this.working = new Set(rows.map((r) => String(r.agent_id)));
+      this.workingSinceMap = new Map(
+        rows.flatMap((r): Array<[string, number]> => {
+          const at = typeof r.since === 'string' ? Date.parse(r.since) : Number.NaN;
+          return Number.isFinite(at) ? [[String(r.agent_id), at]] : [];
+        }),
+      );
     } catch (err) {
       this.working = new Set();
+      this.workingSinceMap = new Map();
       this.closeDb();
       this.warnOnce(tr('OpenBot: não consegui ler o status no banco local ({0})', [errMsg(err)]));
     }

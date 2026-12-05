@@ -70,6 +70,7 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
     const accounts = new AccountsService({ dirs: [], home: dir, env: {}, onChange: () => {} });
     const external = new ExternalSource({ accounts, office, ttlMin: 30 });
     let working = new Set<string>();
+    const since = new Map<string, number>();
     const bridge = new OpenBotLocalBridge({
       client: new OpenBotLocalScriptsClient({ automationDir: dir }),
       external,
@@ -77,6 +78,7 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
       cwd: dir,
       agentsRoot: ROOT,
       workingAgentIds: () => working,
+      workingSince: () => since,
     });
     const statusOf = (id: string) => office.list().find((a) => a.sessionId === id)?.status;
     const activityTexts = (id: string) => office.get(office.list().find((a) => a.sessionId === id)!.id)!.recent.map((r) => r.text);
@@ -85,8 +87,12 @@ describe('OpenBotLocalBridge: turno em andamento no banco do OpenBot (qualquer p
     expect(statusOf(PROSPEC_ID)).toBe('idle');
 
     working = new Set([PROSPEC_ID, 'agent-sem-espelho']);
+    const turnStartedAt = Date.now() - 12 * 60_000;
+    since.set(PROSPEC_ID, turnStartedAt);
     await bridge.syncOnce();
     expect(statusOf(PROSPEC_ID)).toBe('working');
+    // O "há X min" parte do início real do turno no banco.
+    expect(office.list().find((a) => a.sessionId === PROSPEC_ID)?.statusSince).toBe(turnStartedAt);
     expect(statusOf(DIRETOR_ID)).toBe('idle');
     expect(activityTexts(PROSPEC_ID).some((t) => t.includes('OpenBot'))).toBe(true);
     // É um status, não uma instrução: o feed não diz "Nova tarefa:".

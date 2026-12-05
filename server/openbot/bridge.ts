@@ -34,6 +34,8 @@ export interface OpenBotBridgeOptions {
   agentsRoot?: string;
   /** Ids de agente do OpenBot com um turno em andamento (lido do banco local, db-status.ts); vale para qualquer provedor. */
   workingAgentIds?: () => ReadonlySet<string>;
+  /** Início real do turno de cada agente trabalhando (OpenBotDbStatus.workingSince): o tempo "há X min" do boneco parte dele. */
+  workingSince?: () => ReadonlyMap<string, number>;
   /**
    * Todos os agentes do OpenBot lidos do banco local. Os que não têm Local scripts (fora de `client.listAgents()`) viram
    * bonecos SÓ DE VISUALIZAÇÃO: mostram o status, mas não recebem mensagem nem aprovação pelo Habblaud.
@@ -103,6 +105,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
   private readonly nativeStatuses?: () => ExcludedSessionStatus[];
   private readonly agentsRoot: string;
   private readonly workingAgentIds?: () => ReadonlySet<string>;
+  private readonly workingSince?: () => ReadonlyMap<string, number>;
   private readonly dbAgents?: () => readonly OpenBotDbAgent[];
   /** Agentes sem Local scripts, mostrados só para visualização (openbotAgentId -> agente do banco). */
   private viewOnly = new Map<string, OpenBotDbAgent>();
@@ -113,6 +116,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     this.dbAgents = opts.dbAgents;
     this.nativeStatuses = opts.nativeStatuses;
     this.workingAgentIds = opts.workingAgentIds;
+    this.workingSince = opts.workingSince;
     this.agentsRoot = opts.agentsRoot ?? defaultOpenBotAgentsRoot();
     this.client = opts.client;
     this.external = opts.external;
@@ -343,7 +347,7 @@ export class OpenBotLocalBridge implements OpenBotSink, OpenBotMessageSink {
     const base = { tool: 'openbot', toolLabel: 'OpenBot', session: a.id, title: a.name } as const;
     if (next.state === 'working') {
       // `kind`: é um status, não uma instrução nova — o feed mostra "Trabalhando no X", não "Nova tarefa: “Trabalhando no X”".
-      this.external.applyEvent({ ...base, event: 'prompt', kind: 'think', text: tr('Trabalhando no {0}', [next.label ?? 'OpenBot']) });
+      this.external.applyEvent({ ...base, event: 'prompt', kind: 'think', text: tr('Trabalhando no {0}', [next.label ?? 'OpenBot']), since: this.workingSince?.().get(a.id) });
     } else if (next.state === 'waiting') {
       this.external.applyEvent({ ...base, event: 'waiting', text: next.waitingFor || tr('Aguardando no {0}', [next.label ?? 'OpenBot']) });
     } else {

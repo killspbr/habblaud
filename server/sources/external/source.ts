@@ -47,6 +47,8 @@ export interface ExternalEvent {
   kind?: ActivityKind;
   /** activity: detalhe (comando, caminho...). */
   detail?: string;
+  /** prompt: quando o turno começou de verdade (epoch ms), se quem manda os eventos sabe; ausente ou no futuro = agora. Só interno (a rota HTTP não o aceita). */
+  since?: number;
   /** activity: nome de ferramenta no formato do Claude Code (Bash, Read, Edit...), descrita a partir de `input`. */
   toolName?: string;
   input?: unknown;
@@ -236,7 +238,7 @@ export class ExternalSource implements AgentSource, ExternalLive {
         // Com `kind` o texto é um status, não uma instrução: sem o "Nova tarefa:" e sem contar como chamada de ferramenta.
         const act = ev.kind ? externalActivity({ ...ev, text }, this.activityId(s, now), now) : text ? { id: this.activityId(s, now), at: now, ...describePrompt(maskSecrets(text)) } : undefined;
         if (act) office.addActivity(key, act, true);
-        this.setStatus(s, 'working');
+        this.setStatus(s, 'working', undefined, ev.since);
         break;
       }
       case 'activity': {
@@ -263,9 +265,9 @@ export class ExternalSource implements AgentSource, ExternalLive {
     return { ok: true };
   }
 
-  private setStatus(s: SessionState, status: AgentStatus, waitingFor?: string): void {
+  private setStatus(s: SessionState, status: AgentStatus, waitingFor?: string, since?: number): void {
     s.status = status;
-    this.opts.office.setStatus(s.key, status, waitingFor);
+    this.opts.office.setStatus(s.key, status, waitingFor, since);
   }
 
   private close(s: SessionState): void {

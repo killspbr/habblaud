@@ -68,6 +68,21 @@ describe('ExternalSource', () => {
     expect(w.source.applyEvent({ tool: 'grok', session: 's1', event: 'idle' })).toEqual({ ok: true });
   });
 
+  it('prompt com since: o status e o turno contam desde o início real, não desde que o evento chegou', () => {
+    const w = setup();
+    const t0 = 1_800_000_000_000;
+    w.ev({ event: 'prompt', kind: 'think', text: 'Trabalhando no Hermes', since: t0 - 5 * 60_000 });
+    expect(w.agent()?.status).toBe('working');
+    expect(w.agent()?.statusSince).toBe(t0 - 5 * 60_000);
+  });
+
+  it('since no futuro ou inválido vale o agora', () => {
+    const w = setup();
+    const t0 = 1_800_000_000_000;
+    w.ev({ event: 'prompt', kind: 'think', text: 'x', since: t0 + 60_000 });
+    expect(w.agent()?.statusSince).toBe(t0);
+  });
+
   it('prompt com kind é um status: aparece como está, sem "Nova tarefa:" e sem contar como ferramenta', () => {
     const w = setup();
     w.ev({ event: 'prompt', kind: 'think', text: 'Trabalhando no Antigravity' });

@@ -393,6 +393,7 @@ const openbotRuntime =
   external && !config.inDocker
     ? new OpenBotLocalBridge({
         workingAgentIds: openbotDb ? () => openbotDb.workingAgentIds() : undefined,
+        workingSince: openbotDb ? () => openbotDb.workingSince() : undefined,
         dbAgents: openbotDb ? () => openbotDb.agents() : undefined,
         client: new OpenBotLocalScriptsClient(),
         external,

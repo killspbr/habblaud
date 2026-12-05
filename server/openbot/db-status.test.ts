@@ -51,6 +51,10 @@ describe('OpenBotDbStatus', () => {
     expect(await st.load()).toBe(true);
     st.refresh();
     expect([...st.workingAgentIds()].sort()).toEqual(['agent-diretor', 'agent-so-em-agents']);
+    // O início real do turno (não a hora em que o Habblaud percebeu).
+    expect(st.workingSince().get('agent-diretor')).toBe(NOW - 30_000);
+    expect(st.workingSince().get('agent-so-em-agents')).toBe(NOW - 5_000);
+    expect(st.workingSince().has('agent-concluido')).toBe(false);
     st.stop();
   });
 

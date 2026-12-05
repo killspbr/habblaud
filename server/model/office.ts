@@ -436,7 +436,11 @@ export class Office {
     this.markDirty();
   }
 
-  setStatus(id: string, status: AgentStatus, waitingFor?: string): void {
+  /**
+   * Muda o status. `since` (epoch ms) é quando o novo status começou de verdade, se a fonte sabe (ex.: o início do turno no
+   * banco do OpenBot, de antes de o Habblaud perceber); no futuro ou ausente vale o agora.
+   */
+  setStatus(id: string, status: AgentStatus, waitingFor?: string, since?: number): void {
     const rec = this.agents.get(id);
     if (!rec) return;
     const info = rec.info;
@@ -444,15 +448,16 @@ export class Office {
     const reason = status === 'waiting' ? (waitingFor ?? tr('responder no terminal')) : undefined;
     if (prev === status && info.waitingFor === reason) return;
     const now = this.now();
+    const startedAt = since !== undefined && Number.isFinite(since) && since > 0 && since <= now ? since : now;
     if (prev !== status) {
       info.status = status;
-      info.statusSince = now;
+      info.statusSince = startedAt;
     }
     if (reason) info.waitingFor = reason;
     else delete info.waitingFor;
     const room = this.roomName(info.roomId);
 
-    if (status === 'working' && (prev === 'idle' || prev === 'shell' || rec.turnStart === undefined)) rec.turnStart = now;
+    if (status === 'working' && (prev === 'idle' || prev === 'shell' || rec.turnStart === undefined)) rec.turnStart = startedAt;
     if (status === 'shell' && prev !== 'shell') {
       // Terminou o turno com shell(s) rodando: o balão (fillShellActivity) e o aviso falam da espera, não de "concluiu".
       const { label } = this.shellSummary(rec);
